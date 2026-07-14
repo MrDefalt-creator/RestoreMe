@@ -102,7 +102,7 @@ builder.Services.AddSingleton<IArchiveService, ArchiveService>();
 builder.Services.AddSingleton<IChecksumService, ChecksumService>();
 builder.Services.AddSingleton<ILogicalBackupService, LogicalBackupService>();
 builder.Services.AddTransient<IBackupExecutor, BackupExecuter>();
-builder.Services.AddSingleton<LogicalRestoreService>();
+builder.Services.AddSingleton<ILogicalRestoreService, LogicalRestoreService>();
 builder.Services.AddTransient<IRestoreExecutor, RestoreExecuter>();
 
 builder.Services.AddHttpClient<IRestoreApiClient, RestoreApiClient>(ConfigureBaseAddress)

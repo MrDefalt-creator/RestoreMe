@@ -1,12 +1,13 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using Backup.Agent.Worker.Interfaces;
 using Backup.Agent.Worker.Options;
 using Backup.Shared.Contracts.DTOs.Policies;
 using Microsoft.Extensions.Options;
 
 namespace Backup.Agent.Worker.Services;
 
-public class LogicalRestoreService
+public class LogicalRestoreService : ILogicalRestoreService
 {
     private readonly AgentOptions _agentOptions;
 

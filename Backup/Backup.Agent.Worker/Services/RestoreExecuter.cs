@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using Backup.Agent.Worker.Interfaces;
 
 namespace Backup.Agent.Worker.Services;
@@ -8,14 +7,14 @@ public class RestoreExecuter : IRestoreExecutor
     private readonly ILogger<RestoreExecuter> _logger;
     private readonly IRestoreApiClient _restoreApiClient;
     private readonly IMinioStorageClient _storageClient;
-    private readonly LogicalRestoreService _logicalRestoreService;
+    private readonly ILogicalRestoreService _logicalRestoreService;
     private readonly IChecksumService _checksumService;
 
     public RestoreExecuter(
         ILogger<RestoreExecuter> logger,
         IRestoreApiClient restoreApiClient,
         IMinioStorageClient storageClient,
-        LogicalRestoreService logicalRestoreService,
+        ILogicalRestoreService logicalRestoreService,
         IChecksumService checksumService)
     {
         _logger = logger;
@@ -99,7 +98,7 @@ public class RestoreExecuter : IRestoreExecutor
             if (string.IsNullOrEmpty(parentDir)) parentDir = ".";
             SnapshotBeforeRestore(parentDir, isDirectory: true);
             Directory.CreateDirectory(parentDir);
-            ExtractZipSafely(tempFilePath, parentDir);
+            SafeZipExtractor.Extract(tempFilePath, parentDir);
         }
         else
         {
@@ -160,50 +159,5 @@ public class RestoreExecuter : IRestoreExecutor
         }
 
         return $"{targetPath}.pre-restore-{timestamp}-{Guid.NewGuid():N}";
-    }
-
-    private void ExtractZipSafely(string archivePath, string destinationRoot)
-    {
-        // Guard against ZIP slip: validate each entry resolves inside destinationRoot
-        // before extracting. A malicious or corrupted artifact with entries like
-        // "../../etc/passwd" would otherwise let the agent overwrite arbitrary files
-        // with whatever privileges its process has.
-        var fullDestinationRoot = Path.GetFullPath(destinationRoot);
-        var rootWithSeparator = fullDestinationRoot.EndsWith(Path.DirectorySeparatorChar)
-            ? fullDestinationRoot
-            : fullDestinationRoot + Path.DirectorySeparatorChar;
-
-        using var archive = ZipFile.OpenRead(archivePath);
-
-        foreach (var entry in archive.Entries)
-        {
-            var targetPath = Path.GetFullPath(Path.Combine(fullDestinationRoot, entry.FullName));
-
-            var isDirectoryEntry = string.IsNullOrEmpty(entry.Name);
-            var pathToValidate = isDirectoryEntry
-                ? (targetPath.EndsWith(Path.DirectorySeparatorChar) ? targetPath : targetPath + Path.DirectorySeparatorChar)
-                : targetPath;
-
-            if (!pathToValidate.StartsWith(rootWithSeparator, StringComparison.Ordinal) &&
-                !string.Equals(pathToValidate.TrimEnd(Path.DirectorySeparatorChar), fullDestinationRoot, StringComparison.Ordinal))
-            {
-                throw new InvalidOperationException(
-                    $"Refusing to extract zip entry '{entry.FullName}' — resolved path escapes the restore directory.");
-            }
-
-            if (isDirectoryEntry)
-            {
-                Directory.CreateDirectory(targetPath);
-                continue;
-            }
-
-            var entryDirectory = Path.GetDirectoryName(targetPath);
-            if (!string.IsNullOrEmpty(entryDirectory))
-            {
-                Directory.CreateDirectory(entryDirectory);
-            }
-
-            entry.ExtractToFile(targetPath, overwrite: true);
-        }
     }
 }
