@@ -28,7 +28,9 @@ services:
   minio:
     # Pinned for reproducible deployments; bump deliberately (Dependabot
     # tracks Dockerfile images but not compose, so review this manually).
-    image: minio/minio:RELEASE.2025-09-07T16-13-09Z
+    # The old Docker Hub tag is no longer available. Build the same upstream
+    # release locally and keep the existing /data volume and S3 API.
+    build: ./minio
     container_name: restoreme-minio
     restart: unless-stopped
     # MinIO API stays on 9000, admin console is exposed on 9001.

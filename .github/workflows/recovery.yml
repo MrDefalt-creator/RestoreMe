@@ -18,10 +18,22 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      - uses: docker/setup-buildx-action@v3
+      - name: Cache the pinned storage build
+        uses: docker/build-push-action@v6
+        with:
+          context: docker-compose/minio
+          load: true
+          tags: restoreme-drill-minio:local
+          cache-from: type=gha,scope=restoreme-minio
+          cache-to: type=gha,scope=restoreme-minio,mode=max
       - name: Launch a fresh stack on the hosted runner
         working-directory: docker-compose
         run: |
-          docker compose up -d --build --wait --wait-timeout 180 frontend-2
+          printf 'services:\n  minio:\n    image: restoreme-drill-minio:local\n' > "$RUNNER_TEMP/drill.yml"
+          export COMPOSE_FILE="docker-compose.yml:docker-compose.override.yml:$RUNNER_TEMP/drill.yml"
+          docker compose build backend frontend-2
+          docker compose up -d --no-build --wait --wait-timeout 180 frontend-2
           curl -fsS http://localhost:8080/health
           curl -fsS http://localhost:5173/ >/dev/null
           export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)"
