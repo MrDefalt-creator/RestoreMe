@@ -1,0 +1,15 @@
+*
+!Backup/
+!Backup/**
+!installers/
+!installers/**
+Backup/**/bin/
+Backup/**/obj/
+Backup/.dotnet/
+Backup/tmp-*/
+Backup/.idea/
+Backup/.vs/
+Backup/.planning/
+Backup/**/*.user
+Backup/TestResults/
+Backup/*.log

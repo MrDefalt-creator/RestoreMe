@@ -1,0 +1,39 @@
+name: Recovery drill
+
+on:
+  push:
+    branches: ['release/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  recovery:
+    name: Disposable backup and restore
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Launch a fresh stack on the hosted runner
+        working-directory: docker-compose
+        run: |
+          docker compose up -d --build --wait --wait-timeout 180 frontend-2
+          curl -fsS http://localhost:8080/health
+          curl -fsS http://localhost:5173/ >/dev/null
+          export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)"
+          echo "::add-mask::$MYSQL_ROOT_PASSWORD"
+          echo "MYSQL_ROOT_PASSWORD=$MYSQL_ROOT_PASSWORD" >> "$GITHUB_ENV"
+          docker run -d --name drill-mysql -e MYSQL_ROOT_PASSWORD mysql:8.4
+      - name: Publish Linux agent
+        run: |
+          dotnet publish Backup/Backup.Agent.Worker -c Release -r linux-x64 --self-contained -o "$RUNNER_TEMP/agent"
+      - name: Exercise files, ZIP, PostgreSQL, MySQL and MinIO through the API
+        run: python3 -u .github/scripts/recovery.py
+      - name: Container state
+        if: failure()
+        working-directory: docker-compose
+        run: docker compose ps -a
