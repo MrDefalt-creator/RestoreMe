@@ -27,5 +27,5 @@ body:
   - type: markdown
     attributes:
       value: |
-        Check [docs/ROADMAP.md](../../blob/preview/docs/ROADMAP.md) first —
-        your idea may already be planned.
+        Before submitting, search [existing issues](https://github.com/MrDefalt-creator/RestoreMe/issues)
+        to see if someone has already suggested this feature.
