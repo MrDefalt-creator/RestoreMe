@@ -5,6 +5,8 @@ namespace Backup.Server.Domain.Entities;
 public class RestoreJob
 {
     public Guid Id { get; set; }
+    // Source identity only. Credentials must stay in the protected policy settings.
+    public string? SourceSnapshot { get; set; }
     public RestoreJobStatus Status { get; set; } = RestoreJobStatus.Pending;
 
     // Artifact + originating-agent FKs go nullable so deleting an agent

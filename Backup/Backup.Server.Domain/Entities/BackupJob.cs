@@ -5,6 +5,8 @@ namespace Backup.Server.Domain.Entities;
 public class BackupJob
 {
     public Guid Id { get; set; }
+    // Source identity only. Credentials must stay in the protected policy settings.
+    public string? SourceSnapshot { get; set; }
 
     public BackupJobStatus Status { get; set; } = BackupJobStatus.Pending;
 

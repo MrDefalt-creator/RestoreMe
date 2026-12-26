@@ -24,9 +24,9 @@ public class RestoreJobRepository : IRestoreJobRepository
     {
         return await _db.RestoreJobs
             .Include(x => x.Artifact)
-                .ThenInclude(a => a.Job)
+                .ThenInclude(a => a!.Job)
                     .ThenInclude(j => j.Policy)
-                        .ThenInclude(p => p.DatabaseSettings)
+                        .ThenInclude(p => p!.DatabaseSettings)
             .Where(x => x.AgentId == agentId && x.Status == RestoreJobStatus.Pending)
             .OrderBy(x => x.CreatedAt)
             .FirstOrDefaultAsync();

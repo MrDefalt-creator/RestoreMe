@@ -6,6 +6,10 @@ public class BackupArtifact
 {
     public Guid Id { get; set; }
 
+    // Null on pre-upgrade artifacts. A single ZIP file must round-trip as a file.
+    public string? PayloadKind { get; set; }
+    public DateTime? LastCheckAttemptAt { get; set; }
+
     public string ObjectKey { get; set; } = null!;
     public string FileName { get; set; } = null!;
     public long SizeBytes { get; set; }

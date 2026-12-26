@@ -238,6 +238,9 @@ namespace Backup.Server.Infrastructure.Migrations
                     b.Property<Guid>("JobId")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTime?>("LastCheckAttemptAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTime?>("LastVerifiedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -245,6 +248,9 @@ namespace Backup.Server.Infrastructure.Migrations
                         .IsRequired()
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
+
+                    b.Property<string>("PayloadKind")
+                        .HasColumnType("text");
 
                     b.Property<long>("SizeBytes")
                         .HasColumnType("bigint");
@@ -287,6 +293,9 @@ namespace Backup.Server.Infrastructure.Migrations
                     b.Property<string>("PolicyNameSnapshot")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
+
+                    b.Property<string>("SourceSnapshot")
+                        .HasColumnType("text");
 
                     b.Property<DateTime>("StartedAt")
                         .HasColumnType("timestamp with time zone");
@@ -661,6 +670,9 @@ namespace Backup.Server.Infrastructure.Migrations
 
                     b.Property<int?>("Progress")
                         .HasColumnType("integer");
+
+                    b.Property<string>("SourceSnapshot")
+                        .HasColumnType("text");
 
                     b.Property<DateTime?>("StartedAt")
                         .HasColumnType("timestamp with time zone");

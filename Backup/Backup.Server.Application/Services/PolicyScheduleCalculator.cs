@@ -18,7 +18,7 @@ public static class PolicyScheduleCalculator
 
         if (policy.ScheduleKind == ScheduleKind.Cron)
         {
-            var expression = Cronos.CronExpression.Parse(policy.CronExpression);
+            var expression = Cronos.CronExpression.Parse(policy.CronExpression ?? throw new InvalidOperationException("Missing cron expression."));
             var timeZone = TimeZoneInfo.FindSystemTimeZoneById(policy.TimeZoneId!);
             return expression.GetNextOccurrence(nowUtc, timeZone)
                 ?? throw new InvalidOperationException(

@@ -79,9 +79,9 @@ public class BackupArtifactRepository : IBackupArtifactRepository
     {
         return await _dbContext.BackupArtifacts
             .Include(a => a.Job).ThenInclude(j => j.Policy)
-            .Where(a => a.Job.Policy.RetentionDays != null
+            .Where(a => a.Job.Policy != null && (a.Job.Policy.RetentionDays != null
                 || a.Job.Policy.RetentionMaxCount != null
-                || a.Job.Policy.RetentionMaxTotalBytes != null)
+                || a.Job.Policy.RetentionMaxTotalBytes != null))
             .ToListAsync(cancellationToken);
     }
 
