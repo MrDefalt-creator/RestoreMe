@@ -118,12 +118,10 @@ docker compose up --build
 
 ```powershell
 cd docker-compose
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+docker compose --env-file .env --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 ```
 
-Required env (or `.env.prod` next to the compose files):
-- `CORS_ORIGIN` — public origin of the frontend (e.g. `https://restoreme.example.com`)
-- `API_PUBLIC_URL` — public backend URL baked into the Vite bundle and used in the frontend's CSP `connect-src`
+Before running this command, follow the [production configuration guide](docker-compose/README.md#production-configuration). It covers the private environment file, storage address, keys and bootstrap administrator. For an existing installation, read [Upgrading to 1.0.0](docker-compose/README.md#upgrading-to-100) first.
 
 Default published addresses:
 - frontend: `http://localhost:5173`
@@ -323,7 +321,8 @@ Each policy carries three optional retention knobs: `RetentionDays`, `RetentionM
 
 - newest-first, per policy; the newest artifact is **never** deleted — a policy always keeps at least one copy (the "floor")
 - **keep-union** — when days and/or count are set, an artifact survives if it is within `RetentionDays` **or** among the newest `RetentionMaxCount`
-- **size cap (hard)** — among the survivors, walking newest-first, anything whose cumulative size exceeds `RetentionMaxTotalBytes` is pruned (except the floor)
+- the size budget trims older copies, subject to the recovery safeguards
+- cleanup protects the newest verified copy as well as the newest backup. Before the first successful verification, it protects the latest copy without a failed check. Pending and running restores also prevent deletion. Protected copies may exceed the configured budget.
 - a policy with no retention rule configured prunes nothing
 
 Each deletion removes the object from MinIO, then the database row, is written to the audit log as `retention.deleted` (system action, no actor), and fires the `RetentionCleaned` notification event. The retention fields are editable in the policy form on the Policies page.
@@ -585,11 +584,14 @@ Behavior:
 
 ### Agent resilience
 
-The agent's HTTP clients use the .NET standard resilience handler — retry with exponential backoff, circuit breaker, per-attempt and total timeouts. Transient network blips no longer drop heartbeats or sync attempts permanently.
+Heartbeats run independently of jobs. A failed policy leaves other policies available. Transfers have an idle timeout of 300 seconds (`Agent__TransferIdleTimeoutSeconds`). The agent waits up to 3600 seconds for the server to verify an upload (`Agent__ArtifactVerificationTimeoutSeconds`).
 
 ### Restore safety
 
-Before overwriting any filesystem restore target the agent renames the existing path to `{path}.pre-restore-{utcTimestamp}` so a bad restore can be rolled back manually. ZIP archives are extracted with a per-entry path check (zip-slip guard) — a malicious or corrupted artifact with entries like `../../etc/shadow` is rejected before any file is written.
+- **Dry run** downloads a temporary copy and compares its checksum. It requires a stored checksum. It leaves the destination untouched and skips SQL import. To test actual recovery, use a separate destination.
+- New backups retain the original path or database endpoint without credentials. For earlier backups, check the current policy shown in the warning. If the database endpoint has changed since capture, automatic restore stops.
+- Enter a single name to restore beside the original file or folder. The agent stages the replacement, validates ZIP entries and preserves any previous destination as `{path}.pre-restore-{timestamp}-{id}`. Allow space for the download and staged data.
+- For SQL imports, prepare an empty database on the same server and enter its name. An error fails the job and may leave partial changes. Verify the result before using it.
 
 ## Storage Addressing Model
 

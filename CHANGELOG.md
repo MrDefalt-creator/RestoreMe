@@ -3,9 +3,22 @@
 All notable changes to RestoreMe are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
-No versions have been tagged yet — everything below is unreleased.
 
 ## [Unreleased]
+
+## [1.0.0] - 2026-12-26
+
+### Fixed
+
+- Restore shows the captured source, verifies a download without writing in dry-run mode, and stages filesystem replacements beside the destination. SQL import errors fail the job.
+- Cleanup preserves the newest verified copy and skips active restores. Integrity checks rotate past skipped objects.
+- Long transfers keep the agent online. An individual policy failure no longer stops the remaining policies.
+- Service upgrades restart the Linux agent and preserve Windows enrollment on normal uninstall.
+- Compose builds the pinned MinIO revision from source and passes production settings to the API.
+
+### Upgrade
+
+Follow the [upgrade instructions](docker-compose/README.md#upgrading-to-100) before restoring with a new server. Finish pending restores and update the agent as well.
 
 ### Added
 

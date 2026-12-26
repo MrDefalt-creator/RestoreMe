@@ -65,17 +65,24 @@ Run in background:
 docker compose up -d --build
 ```
 
-Production-style startup (skips the dev override, adds prod overlay):
+### Production configuration
+
+1. Copy [the template](.env.prod.example) to `.env.prod` in this directory. Supply the HTTPS panel origin, API URL and a storage URL reachable from the agents. Use a TLS proxy that preserves the storage Host header. Keep the database and internal ports private.
+2. Set separate random values for `Jwt__SigningKey` (at least 32 bytes) and `AgentEnrollment__EnrollmentToken`. Keep established keys and tokens when upgrading. Set the bootstrap admin name and password for an empty database. Remove the bootstrap credentials from the file and recreate the backend after the first login. Existing accounts are left alone.
+3. Create `secrets/production/` and populate all four files from the [secret templates](secrets). The password in the PostgreSQL connection string must match the database. Reuse the current credentials for an existing volume. Restrict access to these files and `.env.prod`.
+4. From the repository root, run the following commands. The explicit files skip the development override.
+
 ```powershell
 cd docker-compose
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+docker compose --env-file .env --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 ```
 
-Required env (export or place in `.env.prod` next to the files):
-- `CORS_ORIGIN` — public origin of the frontend, e.g. `https://restoreme.example.com`
-- `API_PUBLIC_URL` — public backend URL baked into the Vite bundle and into the frontends' CSP `connect-src`
+### Upgrading to 1.0.0
 
-The backend will refuse to start in Production when `Cors:AllowedOrigins` is empty or only contains loopback hosts — make sure `CORS_ORIGIN` is set before bringing the stack up.
+1. Let running jobs finish and clear queued restores by letting them complete. Save a consistent copy of PostgreSQL, the backend key ring, your configuration and the MinIO objects outside the stack. The [control-plane backup](../docs/DR-RUNBOOK.md) covers metadata and keys only. Preserve each agent's state directory and keys.
+2. Keep the same Compose project name, volumes and database version. Rebuild the API and panel together using the command for your environment. The first MinIO build downloads the [pinned upstream source](minio/Dockerfile) and Go modules. Allow several minutes and internet access. MinIO keeps its existing data volume. The API applies additive migrations on startup.
+3. [Rebuild the agents](#building-agent-binaries), then rerun the new installer on each machine with its previous state directory and service user. Do not purge or reset state. Old agents can continue backups, but restore requests require the updated agent. Recreate any rejected restore job after checking the destination.
+4. Verify the same hosts are online, check a fresh backup and use dry run. Restore a sample under a different name or into a disposable database before resuming normal operation. If you need to roll back, stop writes and restore the previous images, matching database, key ring, configuration and objects together.
 
 Stop the stack:
 ```powershell
@@ -240,7 +247,7 @@ changes):
 
 ```powershell
 cd docker-compose
-docker compose --profile build-agents up agent-builder
+docker compose --profile build-agents run --build --rm agent-builder
 ```
 
 This publishes `linux-x64`, `linux-arm64`, and `win-x64` self-contained

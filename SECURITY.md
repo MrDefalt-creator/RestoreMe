@@ -2,15 +2,14 @@
 
 ## Supported Versions
 
-RestoreMe has no tagged releases yet. Security fixes land on the `preview`
-branch first; run the latest `preview` (or the most recent release once
-tags exist) to receive them.
+Use the [latest release](https://github.com/MrDefalt-creator/RestoreMe/releases/latest)
+for deployments. The `preview` branch contains changes under review.
 
 ## Reporting a Vulnerability
 
 **Please do not open a public issue for security problems.**
 
-Use [GitHub Security Advisories](../../security/advisories/new) to report
+Use [GitHub Security Advisories](https://github.com/MrDefalt-creator/RestoreMe/security/advisories/new) to report
 privately ("Report a vulnerability" on the repository's Security tab). Include:
 
 - Affected component (backend API, agent worker, frontend, installers, compose stack)
