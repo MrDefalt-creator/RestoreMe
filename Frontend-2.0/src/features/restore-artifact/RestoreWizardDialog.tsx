@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import { AlertTriangle, Check, RotateCcw } from 'lucide-react'
 
 import { getAgents } from '@/shared/api/agents'
-import { requestRestore, type Artifact } from '@/shared/api/artifacts'
+import { getRestoreDestination, requestRestore, type Artifact } from '@/shared/api/artifacts'
 import { queryKeys } from '@/shared/lib/query'
 import { formatFileSize, formatRelativeTime } from '@/shared/lib/format'
 import { useUiStore } from '@/app/store/ui-store'
@@ -66,12 +66,22 @@ export function RestoreWizardDialog({ open, artifact, onClose }: Props) {
     enabled: open && step === 'target',
   })
 
+  const destination = useQuery({
+    queryKey: ['restore-destination', artifact?.id],
+    queryFn: () => getRestoreDestination(artifact!.id),
+    enabled: open && !!artifact && step === 'target',
+    retry: false,
+    refetchOnWindowFocus: false,
+    gcTime: 0,
+  })
+
   const restoreMutation = useMutation({
     mutationFn: () =>
       requestRestore({
         artifactId: artifact!.id,
         targetAgentId: useOtherAgent && targetAgentId ? targetAgentId : undefined,
-        targetName: targetName || undefined,
+        targetName: dryRun ? undefined : targetName.trim() || undefined,
+        expectedSource: destination.data?.source,
         dryRun,
         force: false,
       }),
@@ -86,13 +96,11 @@ export function RestoreWizardDialog({ open, artifact, onClose }: Props) {
   })
 
   useEffect(() => {
-    if (!open) {
+    if (!open || artifact?.id) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setWiz(INITIAL_WIZARD)
-    } else if (artifact) {
-      setWiz({ ...INITIAL_WIZARD, targetName: artifact.name ?? artifact.fileName ?? '' })
     }
-  }, [open, artifact])
+  }, [open, artifact?.id])
 
   if (!artifact) return null
 
@@ -120,7 +128,7 @@ export function RestoreWizardDialog({ open, artifact, onClose }: Props) {
           <Button
             variant="primary"
             onClick={() => patch({ step: step === 'source' ? 'target' : 'confirm' })}
-            disabled={step === 'target' && useOtherAgent && !targetAgentId}
+            disabled={step === 'target' && ((useOtherAgent && !targetAgentId) || !destination.data || destination.isError || destination.isFetching)}
           >
             {t('Next')}
           </Button>
@@ -128,7 +136,7 @@ export function RestoreWizardDialog({ open, artifact, onClose }: Props) {
           <Button
             variant="primary"
             onClick={() => restoreMutation.mutate()}
-            disabled={confirmName !== displayName || restoreMutation.isPending}
+            disabled={confirmName !== displayName || !destination.data || restoreMutation.isPending}
           >
             <RotateCcw className="h-4 w-4" />
             {restoreMutation.isPending ? t('Queuing...') : dryRun ? t('Dry run') : t('Restore')}
@@ -214,22 +222,32 @@ export function RestoreWizardDialog({ open, artifact, onClose }: Props) {
             )}
           </div>
 
-          <div className="space-y-1.5">
-            <label className="text-sm font-medium">{t('Target path / name')}</label>
-            <Input
-              value={targetName}
-              onChange={(e) => patch({ targetName: e.target.value })}
-              placeholder={displayName}
-            />
-            <p className="text-xs text-muted-foreground">{t('Leave blank to restore to original location.')}</p>
-          </div>
-
-          <div className="rounded-lg border border-warning/40 bg-warning/10 px-4 py-3 flex items-start gap-3">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-warning mt-0.5" />
-            <p className="text-sm text-foreground">
-              {t('This will overwrite existing data at the target location. Size: {size}', { size: formatFileSize(artifact.size) })}
-            </p>
-          </div>
+          {destination.isError && (
+            <p role="alert" className="text-sm text-destructive">{destination.error.message}</p>
+          )}
+          {!dryRun && destination.data && (
+            <div className="space-y-2">
+              <SummaryRow label={t('Source')} value={destination.data.source} mono />
+              {destination.data.isLegacy && (
+                <p className="text-xs text-warning">{t('Older backup. Check the current policy destination before restoring.')}</p>
+              )}
+              <label htmlFor="restore-name" className="text-sm font-medium">
+                {destination.data.isDatabase ? t('Database name') : t('File or folder name')}
+              </label>
+              <Input
+                id="restore-name"
+                value={targetName}
+                onChange={(e) => patch({ targetName: e.target.value })}
+                maxLength={255}
+                placeholder={t('Keep original name')}
+              />
+              <p className="text-xs text-muted-foreground">{t('Leave blank to use the displayed source. Enter a name without a path to restore alongside it.')}</p>
+              <div className="flex items-start gap-3 rounded-lg border border-warning/40 bg-warning/10 p-3">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-warning" />
+                <p className="text-sm">{t('This will overwrite existing data at the target location. Size: {size}', { size: formatFileSize(artifact.size) })}</p>
+              </div>
+            </div>
+          )}
 
           <label
             htmlFor="restore-dry-run"
@@ -255,7 +273,8 @@ export function RestoreWizardDialog({ open, artifact, onClose }: Props) {
                 label={t('Target agent')}
                 value={targetAgent?.name ?? t('Originating agent')}
               />
-              {targetName ? <SummaryRow label={t('Target name')} value={targetName} mono /> : null}
+              {!dryRun && destination.data && <SummaryRow label={t('Source')} value={destination.data.source} mono />}
+              {!dryRun && targetName.trim() && <SummaryRow label={t('Target name')} value={targetName.trim()} mono />}
               <SummaryRow label={t('Mode')} value={dryRun ? t('Dry run') : t('Full restore')} />
             </dl>
           </div>

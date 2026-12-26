@@ -66,7 +66,19 @@ export async function verifyArtifact(artifactId: string): Promise<ArtifactVerify
   return response.data
 }
 
+interface RestoreDestination {
+  source: string
+  isLegacy: boolean
+  isDatabase: boolean
+}
+
+export async function getRestoreDestination(id: string): Promise<RestoreDestination> {
+  const response = await apiClient.get(`/api/restore/v2/destination/${id}`)
+  return response.data
+}
+
 export interface RestoreRequest {
+  expectedSource?: string
   artifactId: string
   targetAgentId?: string
   targetName?: string
@@ -85,7 +97,7 @@ export interface RestoreStatus {
 }
 
 export async function requestRestore(body: RestoreRequest): Promise<{ restoreJobId: string }> {
-  const response = await apiClient.post('/api/restore', body)
+  const response = await apiClient.post('/api/restore/v2', body)
   return response.data
 }
 
