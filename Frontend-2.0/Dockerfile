@@ -12,7 +12,7 @@ RUN yarn install --frozen-lockfile
 COPY . .
 RUN yarn build
 
-FROM httpd:2.4.66 AS final
+FROM httpd:2.4.72 AS final
 # Re-declare the build arg so the CSP can pin connect-src to the same
 # backend URL that was baked into the Vite bundle.
 ARG VITE_API_BASE_URL=http://localhost:8080
