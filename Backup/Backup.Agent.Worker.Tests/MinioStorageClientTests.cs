@@ -33,6 +33,27 @@ public sealed class MinioStorageClientTests : IDisposable
     }
 
     [Fact]
+    public async Task Upload_StalledTransportCancelsOnIdleTimeout()
+    {
+        using var http = new HttpClient(new StalledHandler()) { Timeout = Timeout.InfiniteTimeSpan };
+        var client = new MinioStorageClient(http, NullLogger<MinioStorageClient>.Instance,
+            Microsoft.Extensions.Options.Options.Create(new Backup.Agent.Worker.Options.AgentOptions { TransferIdleTimeoutSeconds = 1 }));
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            client.UploadFileAsync("https://minio/put", CreateTempFile([1]), "application/octet-stream", guard.Token));
+        Assert.False(guard.IsCancellationRequested);
+    }
+
+    private sealed class StalledHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }
+    }
+
+    [Fact]
     public async Task Upload_SetsContentTypeAndContentLength()
     {
         var file = CreateTempFile(Encoding.UTF8.GetBytes("abc"));

@@ -83,20 +83,54 @@ public class Worker : BackgroundService
             Environment.MachineName
         );
 
-        var heartbeatInterval = TimeSpan.FromSeconds(_agentOptions.HeartbeatIntervalSeconds);
-        var policySyncInterval = TimeSpan.FromSeconds(_agentOptions.PolicySyncIntervalSeconds);
-        var nextPolicySyncAtUtc = DateTime.UtcNow;
-
-        using var timer = new PeriodicTimer(heartbeatInterval);
-
-        nextPolicySyncAtUtc = await ProcessIterationAsync(agentId, nextPolicySyncAtUtc, policySyncInterval, stoppingToken);
-
-        while (await timer.WaitForNextTickAsync(stoppingToken))
-        {
-            nextPolicySyncAtUtc = await ProcessIterationAsync(agentId, nextPolicySyncAtUtc, policySyncInterval, stoppingToken);
-        }
+        await RunAgentAsync(agentId, TimeSpan.FromSeconds(_agentOptions.HeartbeatIntervalSeconds),
+            TimeSpan.FromSeconds(_agentOptions.PolicySyncIntervalSeconds), stoppingToken);
     }
 
+    internal async Task RunAgentAsync(Guid agentId, TimeSpan heartbeatInterval, TimeSpan syncInterval, CancellationToken token)
+    {
+        // Heartbeats must continue while the single job loop compresses or transfers large files.
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var connected = false;
+        async Task HeartbeatsAsync()
+        {
+            do
+            {
+                try
+                {
+                    Volatile.Write(ref connected, await _apiClient.SendHeartbeatAsync(agentId, stop.Token));
+                }
+                catch (Exception ex) when (!stop.IsCancellationRequested)
+                {
+                    Volatile.Write(ref connected, false);
+                    _logger.LogWarning(ex, "Heartbeat failed for agent {AgentId}", agentId);
+                }
+                await Task.Delay(heartbeatInterval, stop.Token);
+            } while (!stop.IsCancellationRequested);
+        }
+
+        var heartbeats = HeartbeatsAsync();
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                if (!Volatile.Read(ref connected))
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(1), token);
+                    continue;
+                }
+
+                await ProcessJobsAsync(agentId, token);
+                await Task.Delay(syncInterval, token);
+            }
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            try { await heartbeats; }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        }
+    }
 
     private async Task<Guid> ResolveAgentId(CancellationToken cancellationToken)
     {
@@ -202,78 +236,38 @@ public class Worker : BackgroundService
         return "Unknown";
     }
     
-    private async Task<DateTime> ProcessIterationAsync(
-            Guid agentId,
-            DateTime nextPolicySyncAtUtc,
-            TimeSpan policySyncInterval,
-            CancellationToken cancellationToken
-        )
+    internal async Task ProcessJobsAsync(Guid agentId, CancellationToken token)
+    {
+        try
         {
-            try
+            var policies = await _apiClient.GetPoliciesAsync(agentId, token);
+            foreach (var policy in policies.Where(x => x.IsEnabled && x.NextRunAt <= DateTime.UtcNow))
             {
-                var heartbeatSent = await _apiClient.SendHeartbeatAsync(
-                    agentId,
-                    cancellationToken);
-
-                if (!heartbeatSent)
+                token.ThrowIfCancellationRequested();
+                try
                 {
-                    _logger.LogWarning("Heartbeat was not accepted by server.");
-                    return nextPolicySyncAtUtc;
+                    await _backupExecutor.ExecutePolicyAsync(policy, token);
+                    await _backupClient.MarkPolicyExecutedAsync(policy.Id, token);
                 }
-
-                _logger.LogInformation("Heartbeat sent successfully.");
-
-                if (DateTime.UtcNow < nextPolicySyncAtUtc)
+                catch (Exception ex) when (!token.IsCancellationRequested)
                 {
-                    return nextPolicySyncAtUtc;
+                    _logger.LogError(ex, "Policy {PolicyId} failed. Continuing the queue.", policy.Id);
                 }
-
-                var policies = await _apiClient.GetPoliciesAsync(agentId, cancellationToken);
-
-                _logger.LogInformation("Policies synchronized. Count: {PoliciesCount}", policies.Count);
-
-                foreach (var policy in policies.Where(x => x.IsEnabled))
-                {
-
-                    if (DateTime.UtcNow < policy.NextRunAt)
-                    {
-                        continue;
-                    }
-                    
-                    _logger.LogInformation(
-                        "Policy: {PolicyId} | {PolicyName} | {PolicySourcePath}",
-                        policy.Id,
-                        policy.Name,
-                        policy.SourcePath
-                    );
-                    
-                    await _backupExecutor.ExecutePolicyAsync(policy, cancellationToken);
-                    await _backupClient.MarkPolicyExecutedAsync(policy.Id, cancellationToken);
-                }
-
-                await _restoreExecutor.ExecutePendingAsync(agentId, cancellationToken);
-
-                return DateTime.UtcNow.Add(policySyncInterval);
-
-            }
-            catch (OperationCanceledException)
-            {
-                return nextPolicySyncAtUtc;
-            }
-            catch (HttpRequestException ex)
-            {
-                _logger.LogError(
-                    ex,
-                    "Cannot reach RestoreMe backend. Verify the URL, then restart the agent with: " +
-                    "BackupAgent --server <url> [--reset-state]. " +
-                    "Current server address is read from CLI/ENV override, local state, or appsettings.json (in that order).");
-                return nextPolicySyncAtUtc;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Unhandled error in worker iteration.");
-                return nextPolicySyncAtUtc;
             }
         }
-}
+        catch (Exception ex) when (!token.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Could not synchronize backup policies");
+        }
 
+        token.ThrowIfCancellationRequested();
+        try
+        {
+            await _restoreExecutor.ExecutePendingAsync(agentId, token);
+        }
+        catch (Exception ex) when (!token.IsCancellationRequested)
+        {
+            _logger.LogError(ex, "Restore processing failed for agent {AgentId}", agentId);
+        }
+    }
+}

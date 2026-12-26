@@ -97,7 +97,16 @@ builder.Services.AddHttpClient<IBackupApiClient, BackupApiClient>(ConfigureBaseA
     .AddHttpMessageHandler<AgentAccessTokenHandler>()
     .AddStandardResilienceHandler();
 
-builder.Services.AddHttpClient<IMinioStorageClient, MinioStorageClient>();
+// The server may read an entire object before acknowledging add_artifact.
+// This operation is not idempotent and must not inherit short automatic retries.
+builder.Services.AddHttpClient(BackupApiClient.VerificationClient, (sp, client) =>
+{
+    ConfigureBaseAddress(sp, client);
+    client.Timeout = TimeSpan.FromSeconds(sp.GetRequiredService<IOptions<AgentOptions>>().Value.ArtifactVerificationTimeoutSeconds);
+}).AddHttpMessageHandler<AgentAccessTokenHandler>();
+
+builder.Services.AddHttpClient<IMinioStorageClient, MinioStorageClient>(client =>
+    client.Timeout = Timeout.InfiniteTimeSpan);
 builder.Services.AddSingleton<IArchiveService, ArchiveService>();
 builder.Services.AddSingleton<IChecksumService, ChecksumService>();
 builder.Services.AddSingleton<ILogicalBackupService, LogicalBackupService>();

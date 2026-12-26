@@ -7,11 +7,14 @@ namespace Backup.Agent.Worker.ApiClients;
 
 public class BackupApiClient : IBackupApiClient
 {
+    public const string VerificationClient = "artifact-verification";
+    private readonly IHttpClientFactory _clients;
     private readonly HttpClient _httpClient;
     private readonly ILogger<BackupApiClient> _logger;
 
-    public BackupApiClient(HttpClient httpClient, ILogger<BackupApiClient> logger)
+    public BackupApiClient(HttpClient httpClient, ILogger<BackupApiClient> logger, IHttpClientFactory clients)
     {
+        _clients = clients;
         _httpClient = httpClient;
         _logger = logger;
     }
@@ -75,8 +78,9 @@ public class BackupApiClient : IBackupApiClient
     {
         _logger.LogInformation("Adding artifact");
 
-        var response = await _httpClient.PostAsJsonAsync(
-            $"api/BackupJobs/add_artifact/",
+        using var verification = _clients.CreateClient(VerificationClient);
+        using var response = await verification.PostAsJsonAsync(
+            "api/BackupJobs/add_artifact/",
             new AddArtifactBackupJobRequest(jobId, fileName, objectKey, size, checksum, payloadKind),
             cancellationToken
         );

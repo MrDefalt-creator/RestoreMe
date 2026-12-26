@@ -7,6 +7,8 @@ public sealed record AgentOptions
     public Guid? AgentId { get; init; }
     public int HeartbeatIntervalSeconds { get; init; } = 15;
     public int PolicySyncIntervalSeconds { get; init; } = 60;
+    public int TransferIdleTimeoutSeconds { get; init; } = 300;
+    public int ArtifactVerificationTimeoutSeconds { get; init; } = 3600;
     public string PostgreSqlDumpCommand { get; init; } = "pg_dump";
     public string MySqlDumpCommand { get; init; } = "mysqldump";
     public string PostgreSqlRestoreCommand { get; init; } = "psql";
