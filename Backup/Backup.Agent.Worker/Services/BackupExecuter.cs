@@ -50,7 +50,9 @@ public class BackupExecuter : IBackupExecutor
                 "Staring backup for policy id {PolicyId}. SourcePath: {SourcePath}",
                 policy.Id, policy.SourcePath);
 
-            jobId = await _backupApiClient.StartBackupJobAsync(agentId.Value, policy.Id, cancellationToken);
+            var db = policy.DatabaseSettings;
+            var source = new BackupSource(policy.Type, policy.SourcePath, db?.Host, db?.Port, db?.DatabaseName);
+            jobId = await _backupApiClient.StartBackupJobAsync(agentId.Value, policy.Id, cancellationToken, source);
 
             preparedPayload = await PreparePayloadAsync(policy, cancellationToken);
 
@@ -76,7 +78,9 @@ public class BackupExecuter : IBackupExecutor
                 cancellationToken);
 
             await _backupApiClient.AddArtifactAsync(jobId, preparedPayload.FileName, ticket.ObjectKey, uploadResult.Size,
-                uploadResult.Checksum, cancellationToken);
+                uploadResult.Checksum, cancellationToken,
+                preparedPayload.ContentType == "application/zip" ? "directory" :
+                policy.Type.Equals("filesystem", StringComparison.OrdinalIgnoreCase) ? "file" : "database");
             await _backupApiClient.FinishBackupJobAsync(jobId, cancellationToken);
 
             _logger.LogInformation(

@@ -205,10 +205,18 @@ public class LogicalBackupService : ILogicalBackupService
         // Drain stderr concurrently while we stream stdout to disk, so a chatty
         // dump can't fill the stderr pipe and deadlock the write.
         var standardErrorTask = process.StandardError.ReadToEndAsync(cancellationToken);
-        await DumpArtifactWriter.WriteAsync(
-            process.StandardOutput.BaseStream, destinationPath, compress, cancellationToken);
-
-        await process.WaitForExitAsync(cancellationToken);
+        try
+        {
+            await DumpArtifactWriter.WriteAsync(
+                process.StandardOutput.BaseStream, destinationPath, compress, cancellationToken);
+            await process.WaitForExitAsync(cancellationToken);
+        }
+        catch
+        {
+            if (!process.HasExited) process.Kill(entireProcessTree: true);
+            TryDeleteFile(destinationPath);
+            throw;
+        }
         var standardError = await standardErrorTask;
 
         if (process.ExitCode != 0)

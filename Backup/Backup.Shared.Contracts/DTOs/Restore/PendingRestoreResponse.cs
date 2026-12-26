@@ -9,4 +9,7 @@ public record PendingRestoreResponse(
     string PolicyType,
     string SourcePath,
     BackupPolicyDatabaseSettingsDto? DatabaseSettings,
-    string? Checksum);
+    string? Checksum,
+    bool DryRun = false,
+    string? TargetName = null,
+    string? PayloadKind = null);

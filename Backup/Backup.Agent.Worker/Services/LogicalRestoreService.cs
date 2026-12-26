@@ -41,24 +41,25 @@ public class LogicalRestoreService : ILogicalRestoreService
         string dumpFilePath,
         CancellationToken cancellationToken)
     {
-        var arguments = new List<string> { "--no-password" };
+        var arguments = new List<string> { "-X", "--set=ON_ERROR_STOP=1", "--no-password" };
 
         if (!string.IsNullOrWhiteSpace(settings.Host))
-        { arguments.Add("--host"); arguments.Add(QuoteArgument(settings.Host)); }
+        { arguments.Add("--host"); arguments.Add(settings.Host); }
 
         if (settings.Port.HasValue)
         { arguments.Add("--port"); arguments.Add(settings.Port.Value.ToString()); }
 
         if (!string.IsNullOrWhiteSpace(settings.Username))
-        { arguments.Add("--username"); arguments.Add(QuoteArgument(settings.Username)); }
+        { arguments.Add("--username"); arguments.Add(settings.Username); }
 
-        arguments.Add(QuoteArgument(settings.DatabaseName));
+        arguments.Add("--dbname");
+        arguments.Add(settings.DatabaseName);
 
         var env = new Dictionary<string, string?>();
         if (string.Equals(settings.AuthMode, "credentials", StringComparison.OrdinalIgnoreCase))
             env["PGPASSWORD"] = settings.Password;
 
-        await RunRestoreProcessAsync(_agentOptions.PostgreSqlRestoreCommand, string.Join(' ', arguments), env, dumpFilePath, cancellationToken);
+        await RunRestoreProcessAsync(_agentOptions.PostgreSqlRestoreCommand, arguments, env, dumpFilePath, cancellationToken);
     }
 
     private async Task RestoreMySqlAsync(
@@ -69,22 +70,22 @@ public class LogicalRestoreService : ILogicalRestoreService
         var arguments = new List<string>();
 
         if (!string.IsNullOrWhiteSpace(settings.Host))
-            arguments.Add($"--host={QuoteArgument(settings.Host)}");
+            arguments.Add($"--host={settings.Host}");
         if (settings.Port.HasValue)
             arguments.Add($"--port={settings.Port.Value}");
         if (!string.IsNullOrWhiteSpace(settings.Username))
-            arguments.Add($"--user={QuoteArgument(settings.Username)}");
+            arguments.Add($"--user={settings.Username}");
 
-        arguments.Add(QuoteArgument(settings.DatabaseName));
+        arguments.Add($"--database={settings.DatabaseName}");
 
         var env = new Dictionary<string, string?> { ["MYSQL_PWD"] = settings.Password };
 
-        await RunRestoreProcessAsync(_agentOptions.MySqlRestoreCommand, string.Join(' ', arguments), env, dumpFilePath, cancellationToken);
+        await RunRestoreProcessAsync(_agentOptions.MySqlRestoreCommand, arguments, env, dumpFilePath, cancellationToken);
     }
 
     private static async Task RunRestoreProcessAsync(
         string command,
-        string arguments,
+        IReadOnlyList<string> arguments,
         IReadOnlyDictionary<string, string?> environment,
         string inputFilePath,
         CancellationToken cancellationToken)
@@ -95,13 +96,14 @@ public class LogicalRestoreService : ILogicalRestoreService
         process.StartInfo = new System.Diagnostics.ProcessStartInfo
         {
             FileName = executablePath,
-            Arguments = arguments,
             RedirectStandardError = true,
             RedirectStandardOutput = true,
             RedirectStandardInput = true,
             UseShellExecute = false,
             CreateNoWindow = true
         };
+
+        foreach (var arg in arguments) process.StartInfo.ArgumentList.Add(arg);
 
         foreach (var pair in environment)
         {
@@ -115,27 +117,25 @@ public class LogicalRestoreService : ILogicalRestoreService
             throw new InvalidOperationException($"Restore tool '{command}' was not found.", ex);
         }
 
-        var stdinTask = Task.Run(async () =>
+        var stderrTask = process.StandardError.BaseStream.CopyToAsync(Stream.Null, cancellationToken);
+        var stdoutTask = process.StandardOutput.BaseStream.CopyToAsync(Stream.Null, cancellationToken);
+        try
         {
-            // Auto-detects and transparently decompresses zstd artifacts; plain
-            // .sql dumps pass through unchanged.
-            await using var source = DumpArtifactReader.OpenForRestore(inputFilePath);
-            await source.CopyToAsync(process.StandardInput.BaseStream, cancellationToken);
-            process.StandardInput.Close();
-        }, cancellationToken);
-
-        var stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
-        var stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
-
-        await process.WaitForExitAsync(cancellationToken);
-        await stdinTask;
-
-        var stderr = await stderrTask;
-        var stdout = await stdoutTask;
+            // Always close stdin, including decompression failures. Waiting for exit
+            // before observing the input task can otherwise wait forever for EOF.
+            await using (var input = process.StandardInput.BaseStream)
+            await using (var source = DumpArtifactReader.OpenForRestore(inputFilePath))
+                await source.CopyToAsync(input, cancellationToken);
+            await Task.WhenAll(process.WaitForExitAsync(cancellationToken), stderrTask, stdoutTask);
+        }
+        catch
+        {
+            if (!process.HasExited) process.Kill(entireProcessTree: true);
+            throw;
+        }
 
         if (process.ExitCode != 0)
         {
-            System.Diagnostics.Debug.WriteLine($"[{executablePath}] stderr: {stderr} | stdout: {stdout}");
             throw new InvalidOperationException($"Restore process '{executablePath}' failed with exit code {process.ExitCode}.");
         }
     }
@@ -168,6 +168,4 @@ public class LogicalRestoreService : ILogicalRestoreService
 
         return command;
     }
-
-    private static string QuoteArgument(string value) => $"\"{value.Replace("\"", "\\\"", StringComparison.Ordinal)}\"";
 }

@@ -7,5 +7,6 @@ public record AddArtifactBackupJobRequest(
     [Required] string FileName,
     [Required] string ObjectKey,
     [Required] long Size,
-    [Required] string Checksum
+    [Required] string Checksum,
+    string? PayloadKind = null
     );

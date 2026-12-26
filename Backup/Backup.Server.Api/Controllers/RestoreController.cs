@@ -19,7 +19,13 @@ public class RestoreController : ControllerBase
     }
 
     [Authorize(Policy = AuthConstants.AdminWritePolicy)]
+    [HttpGet("v2/destination/{artifactId:guid}")]
+    public async Task<IActionResult> Destination(Guid artifactId) =>
+        Ok(await _service.GetDestinationAsync(artifactId));
+
+    [Authorize(Policy = AuthConstants.AdminWritePolicy)]
     [HttpPost]
+    [HttpPost("v2")]
     public async Task<IActionResult> CreateRestore([FromBody] CreateRestoreRequest request)
     {
         try
@@ -50,6 +56,16 @@ public class RestoreController : ControllerBase
 
     [Authorize(Policy = AuthConstants.AgentPolicy)]
     [HttpGet("pending")]
+    public async Task<IActionResult> GetPendingLegacy()
+    {
+        var id = User.TryGetAgentId();
+        if (!id.HasValue) return Forbid();
+        await _service.GetPendingForAgentAsync(id.Value, supportsSafeRestore: false);
+        return NoContent();
+    }
+
+    [Authorize(Policy = AuthConstants.AgentPolicy)]
+    [HttpGet("v2/pending")]
     public async Task<IActionResult> GetPending()
     {
         var agentId = User.TryGetAgentId();

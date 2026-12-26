@@ -84,17 +84,24 @@ public sealed class RestoreExecuterTests : IDisposable
     }
 
     [Fact]
-    public async Task Zip_ChecksumMatches_ExtractsIntoParentOfSource_Completes()
+    public async Task Zip_ReplacesOnlySourceFolder_AndPreservesSibling()
     {
         var restoreDir = CreateTempDirectory();
-        var sourcePath = Path.Combine(restoreDir, "site"); // parentDir == restoreDir
+        var sourcePath = Path.Combine(restoreDir, "site");
+        Directory.CreateDirectory(sourcePath);
+        File.WriteAllText(Path.Combine(sourcePath, "before.txt"), "original");
+        var sibling = Path.Combine(restoreDir, "unrelated.txt");
+        File.WriteAllText(sibling, "keep");
         var api = new StubRestoreApiClient { Pending = FsPending(sourcePath, "archive.zip", "abc") };
-        var storage = new StubDownloadStorageClient { Payload = CreateZipBytes(("index.html", "<h1>hi</h1>")) };
+        var storage = new StubDownloadStorageClient { Payload = CreateZipBytes(("site/index.html", "<h1>hi</h1>")) };
         var checksum = new StubChecksumService { Computed = "abc" };
 
         await Build(api, storage, checksum).ExecutePendingAsync(AgentId, CancellationToken.None);
 
-        Assert.Equal("<h1>hi</h1>", File.ReadAllText(Path.Combine(restoreDir, "index.html")));
+        Assert.Equal("<h1>hi</h1>", File.ReadAllText(Path.Combine(sourcePath, "index.html")));
+        Assert.Equal("keep", File.ReadAllText(sibling));
+        var snapshot = Assert.Single(Directory.GetDirectories(restoreDir, "site.pre-restore-*"));
+        Assert.Equal("original", File.ReadAllText(Path.Combine(snapshot, "before.txt")));
         Assert.Equal(JobId, api.CompletedJobId);
     }
 
@@ -157,6 +164,81 @@ public sealed class RestoreExecuterTests : IDisposable
             () => Build(api, storage, new StubChecksumService()).ExecutePendingAsync(AgentId, CancellationToken.None));
 
         Assert.Equal("primary-failure", ex.Message); // not the secondary FailRestoreJob failure
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DryRun_VerifiesWithoutWritingOrImporting(bool db)
+    {
+        var root = CreateTempDirectory();
+        var path = Path.Combine(root, "live.txt");
+        File.WriteAllText(path, "original");
+        var pending = db ? DbPending("abc", null) : FsPending(path, "live.txt", "abc");
+        var api = new StubRestoreApiClient { Pending = pending with { DryRun = true, TargetName = "copy" } };
+        var logical = new StubLogicalRestoreService();
+        await Build(api, new StubDownloadStorageClient { Payload = [1] },
+            new StubChecksumService { Computed = "abc" }, logical).ExecutePendingAsync(AgentId, default);
+        Assert.False(logical.WasCalled);
+        Assert.Equal(JobId, api.CompletedJobId);
+        Assert.Equal("original", File.ReadAllText(path));
+        Assert.Single(Directory.EnumerateFileSystemEntries(root));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("different")]
+    public async Task DryRun_DoesNotReportUnverifiedDataAsSuccess(string? expected)
+    {
+        var api = new StubRestoreApiClient { Pending = FsPending("ignored", "data", expected) with { DryRun = true } };
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Build(api, new StubDownloadStorageClient(),
+            new StubChecksumService { Computed = "abc" }).ExecutePendingAsync(AgentId, default));
+        Assert.Equal(JobId, api.FailedJobId);
+        Assert.Null(api.CompletedJobId);
+    }
+
+    [Fact]
+    public async Task SingleZipFile_UsesAlternateNameAndPreservesSource()
+    {
+        var root = CreateTempDirectory();
+        var path = Path.Combine(root, "source.zip");
+        File.WriteAllText(path, "original");
+        var api = new StubRestoreApiClient { Pending = FsPending(path, "source.zip", "abc")
+            with { PayloadKind = "file", TargetName = "copy.zip" } };
+        var payload = CreateZipBytes(("content.txt", "ok"));
+        await Build(api, new StubDownloadStorageClient { Payload = payload },
+            new StubChecksumService { Computed = "abc" }).ExecutePendingAsync(AgentId, default);
+        Assert.Equal("original", File.ReadAllText(path));
+        Assert.Equal(payload, File.ReadAllBytes(Path.Combine(root, "copy.zip")));
+    }
+
+    [Fact]
+    public async Task ArchiveService_RoundTripsAnEmptyDirectoryUnderANewName()
+    {
+        var root = CreateTempDirectory();
+        var path = Directory.CreateDirectory(Path.Combine(root, "site")).FullName;
+        var archive = await new ArchiveService().CreateZipFromDirectoryAsync(path, default);
+        _tempPaths.Add(archive);
+        var api = new StubRestoreApiClient { Pending = FsPending(path, "backup.zip", "abc")
+            with { TargetName = "copy", PayloadKind = "directory" } };
+        await Build(api, new StubDownloadStorageClient { Payload = File.ReadAllBytes(archive) },
+            new StubChecksumService { Computed = "abc" }).ExecutePendingAsync(AgentId, default);
+        Assert.True(Directory.Exists(path));
+        Assert.True(Directory.Exists(Path.Combine(root, "copy")));
+    }
+
+    [Fact]
+    public async Task WrongArchiveRoot_FailsBeforeAnythingMoves()
+    {
+        var root = CreateTempDirectory();
+        var path = Directory.CreateDirectory(Path.Combine(root, "site")).FullName;
+        File.WriteAllText(Path.Combine(path, "old"), "keep");
+        var api = new StubRestoreApiClient { Pending = FsPending(path, "archive.zip", "abc") };
+        var data = new StubDownloadStorageClient { Payload = CreateZipBytes(("wrong/new", "discard")) };
+        await Assert.ThrowsAsync<InvalidDataException>(() => Build(api, data,
+            new StubChecksumService { Computed = "abc" }).ExecutePendingAsync(AgentId, default));
+        Assert.Equal("keep", File.ReadAllText(Path.Combine(path, "old")));
+        Assert.Single(Directory.GetFileSystemEntries(root));
     }
 
     // ---- helpers ---------------------------------------------------------

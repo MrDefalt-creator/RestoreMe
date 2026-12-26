@@ -12,7 +12,7 @@ namespace Backup.Agent.Worker.Services;
 /// </summary>
 public static class SafeZipExtractor
 {
-    public static void Extract(string archivePath, string destinationRoot)
+    public static void Extract(string archivePath, string destinationRoot, CancellationToken token = default)
     {
         var fullDestinationRoot = Path.GetFullPath(destinationRoot);
         var rootWithSeparator = fullDestinationRoot.EndsWith(Path.DirectorySeparatorChar)
@@ -23,6 +23,7 @@ public static class SafeZipExtractor
 
         foreach (var entry in archive.Entries)
         {
+            token.ThrowIfCancellationRequested();
             var targetPath = Path.GetFullPath(Path.Combine(fullDestinationRoot, entry.FullName));
 
             var isDirectoryEntry = string.IsNullOrEmpty(entry.Name);
@@ -49,7 +50,7 @@ public static class SafeZipExtractor
                 Directory.CreateDirectory(entryDirectory);
             }
 
-            entry.ExtractToFile(targetPath, overwrite: true);
+            entry.ExtractToFile(targetPath, overwrite: false);
         }
     }
 }

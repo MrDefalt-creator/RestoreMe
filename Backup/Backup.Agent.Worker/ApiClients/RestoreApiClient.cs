@@ -18,7 +18,7 @@ public class RestoreApiClient : IRestoreApiClient
 
     public async Task<PendingRestoreResponse?> GetPendingRestoreAsync(Guid agentId, CancellationToken cancellationToken)
     {
-        var response = await _httpClient.GetAsync("api/Restore/pending", cancellationToken);
+        var response = await _httpClient.GetAsync("api/Restore/v2/pending", cancellationToken);
 
         if (response.StatusCode == HttpStatusCode.NoContent) return null;
 

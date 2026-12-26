@@ -247,7 +247,7 @@ public sealed class BackupExecuterTests : IDisposable
         public Guid? FailedJobId { get; private set; }
         public string? FailedError { get; private set; }
 
-        public Task<Guid> StartBackupJobAsync(Guid agentId, Guid policyId, CancellationToken cancellationToken)
+        public Task<Guid> StartBackupJobAsync(Guid agentId, Guid policyId, CancellationToken cancellationToken, BackupSource? source = null)
         {
             StartCalled = true;
             _log.Add("StartBackupJob");
@@ -261,7 +261,7 @@ public sealed class BackupExecuterTests : IDisposable
             return Task.FromResult(new UploadTicketResponse("bucket", ObjectKey, "https://upload", DateTime.UtcNow.AddHours(1)));
         }
 
-        public Task AddArtifactAsync(Guid jobId, string fileName, string objectKey, long size, string checksum, CancellationToken cancellationToken)
+        public Task AddArtifactAsync(Guid jobId, string fileName, string objectKey, long size, string checksum, CancellationToken cancellationToken, string? payloadKind = null)
         {
             AddedSize = size;
             AddedChecksum = checksum;

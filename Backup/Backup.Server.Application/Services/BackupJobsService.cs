@@ -75,7 +75,7 @@ public class BackupJobsService
         return await _backupJobRepository.GetBackupJobsByPolicyIdAsync(policyId);
     }
 
-    public async Task<Guid> Start(Guid agentId, Guid policyId)
+    public async Task<Guid> Start(Guid agentId, Guid policyId, BackupSource? source = null)
     {
         var agent = await _agentRepository.GetAgentByIdAsync(agentId);
 
@@ -91,9 +91,14 @@ public class BackupJobsService
             throw new ApplicationException($"Policy with id {policyId} does not exist");
         }
 
+        var snapshot = RestoreSource.Capture(policy);
+        if (policy.AgentId != agentId || (source is not null && !snapshot.Matches(source)))
+            throw new InvalidOperationException("Policy source changed. Refresh the policy before starting a backup.");
+
         var backupJob = new BackupJob
         {
             Id = Guid.NewGuid(),
+            SourceSnapshot = snapshot.Serialize(),
             Status = BackupJobStatus.Running,
             PolicyId = policyId,
             AgentId = agentId,
@@ -268,7 +273,8 @@ public class BackupJobsService
         string objectKey,
         long size,
         string checksum,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? payloadKind = null)
     {
         var job = await _backupJobRepository.GetBackupJob(jobId);
         if (job == null)
@@ -291,6 +297,9 @@ public class BackupJobsService
         {
             throw new InvalidOperationException("Artifact object key does not belong to this backup job.");
         }
+
+        if (payloadKind is not (null or "directory" or "file" or "database"))
+            throw new InvalidOperationException("Unrecognized artifact kind.");
 
         if (size <= 0)
         {
@@ -346,6 +355,10 @@ public class BackupJobsService
             SizeBytes = size,
             ObjectKey = objectKey,
             Checksum = checksum,
+            PayloadKind = payloadKind,
+            IntegrityStatus = verify ? ArtifactIntegrityStatus.Verified : ArtifactIntegrityStatus.Unverified,
+            LastVerifiedAt = verify ? DateTime.UtcNow : null,
+            LastCheckAttemptAt = verify ? DateTime.UtcNow : null,
             JobId = jobId,
         };
 

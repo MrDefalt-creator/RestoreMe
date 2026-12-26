@@ -8,6 +8,7 @@ namespace Backup.Server.Application.Services;
 
 public class RestoreJobsService
 {
+    private readonly IPolicyRepository _policies;
     private readonly IRestoreJobRepository _restoreJobRepository;
     private readonly IBackupArtifactRepository _artifactRepository;
     private readonly IBackupJobRepository _backupJobRepository;
@@ -21,7 +22,8 @@ public class RestoreJobsService
         IBackupJobRepository backupJobRepository,
         IStorageAccessService storageAccessService,
         INotificationService notificationService,
-        IAdminEventBroadcaster eventBroadcaster)
+        IAdminEventBroadcaster eventBroadcaster,
+        IPolicyRepository policies)
     {
         _restoreJobRepository = restoreJobRepository;
         _artifactRepository = artifactRepository;
@@ -29,16 +31,40 @@ public class RestoreJobsService
         _storageAccessService = storageAccessService;
         _notificationService = notificationService;
         _eventBroadcaster = eventBroadcaster;
+        _policies = policies;
+    }
+
+    private async Task<(BackupJob Job, RestoreSource Source)> ResolveSourceAsync(Guid artifactId)
+    {
+        var artifact = await _artifactRepository.GetArtifactByIdAsync(artifactId)
+            ?? throw new KeyNotFoundException("Artifact not found.");
+        var backup = await _backupJobRepository.GetBackupJob(artifact.JobId)
+            ?? throw new KeyNotFoundException("Backup job not found.");
+        var policy = backup.PolicyId is Guid id ? await _policies.GetPolicyById(id) : null;
+        if (policy is null)
+            throw new InvalidOperationException("The source policy is missing. Download this backup for manual recovery.");
+
+        var current = RestoreSource.Capture(policy);
+        var source = backup.SourceSnapshot is null ? current : RestoreSource.Parse(backup.SourceSnapshot);
+        if (source.Type != BackupPolicyType.FileSystem && (source != current || policy.DatabaseSettings is null))
+            throw new InvalidOperationException("Database endpoint changed. Check the policy before restoring.");
+        return (backup, source);
+    }
+
+    public async Task<RestoreDestination> GetDestinationAsync(Guid artifactId)
+    {
+        var (backup, source) = await ResolveSourceAsync(artifactId);
+        return new RestoreDestination(source.DisplayName, backup.SourceSnapshot is null,
+            source.Type != BackupPolicyType.FileSystem);
     }
 
     public async Task<Guid> CreateRestoreAsync(CreateRestoreRequest request, CancellationToken cancellationToken = default)
     {
-        var artifact = await _artifactRepository.GetArtifactByIdAsync(request.ArtifactId)
-            ?? throw new KeyNotFoundException($"Artifact {request.ArtifactId} not found.");
+        var (backupJob, source) = await ResolveSourceAsync(request.ArtifactId);
+        if (!request.DryRun && request.ExpectedSource != source.DisplayName)
+            throw new InvalidOperationException("Confirm the current destination before restoring.");
 
-        var backupJob = await _backupJobRepository.GetBackupJob(artifact.JobId)
-            ?? throw new KeyNotFoundException($"Backup job {artifact.JobId} not found.");
-
+        var target = request.DryRun ? null : RestoreTarget.Normalize(request.TargetName);
         var executingAgentId = request.TargetAgentId
             ?? backupJob.AgentId
             ?? throw new InvalidOperationException("Backup job has no owning agent; restore needs an explicit target agent.");
@@ -49,7 +75,8 @@ public class RestoreJobsService
             ArtifactId = request.ArtifactId,
             AgentId = executingAgentId,
             TargetAgentId = request.TargetAgentId,
-            TargetName = request.TargetName,
+            TargetName = target,
+            SourceSnapshot = source.Serialize(),
             DryRun = request.DryRun,
             Force = request.Force,
             Status = RestoreJobStatus.Pending,
@@ -84,31 +111,46 @@ public class RestoreJobsService
             job.Progress,
             job.BytesTotal,
             job.BytesDone,
-            job.LogTail,
+            job.LogTail ?? job.ErrorMessage,
             job.EtaSeconds);
     }
 
-    public async Task<PendingRestoreResponse?> GetPendingForAgentAsync(Guid agentId)
+    public async Task<PendingRestoreResponse?> GetPendingForAgentAsync(Guid agentId, bool supportsSafeRestore = true)
     {
-        var job = await _restoreJobRepository.GetPendingWithDetailsAsync(agentId);
-        if (job is null) return null;
+        // Never let an orphan occupy the head of the queue indefinitely.
+        while (await _restoreJobRepository.GetPendingWithDetailsAsync(agentId) is { } job)
+        {
+            var artifact = job.Artifact;
+            var policy = artifact?.Job?.Policy;
+            string reason;
+            if (!supportsSafeRestore)
+                reason = "Update the agent to v1.0 or later before restoring.";
+            else if (artifact is null || policy is null)
+                reason = "The backup or its policy was removed.";
+            else if (job.SourceSnapshot is null)
+                reason = "Reconfirm the destination of this pre-upgrade restore.";
+            else
+            {
+                var source = RestoreSource.Parse(job.SourceSnapshot);
+                var database = source.Type != BackupPolicyType.FileSystem;
+                if (!database || (policy.DatabaseSettings is not null && source == RestoreSource.Capture(policy)))
+                {
+                    return new PendingRestoreResponse(job.Id, artifact.ObjectKey, artifact.FileName,
+                        MapPolicyType(source.Type), source.Path,
+                        database && !job.DryRun ? MapDatabaseSettings(policy.DatabaseSettings) : null,
+                        artifact.Checksum, job.DryRun, job.TargetName, artifact.PayloadKind);
+                }
+                reason = "Database destination changed after this restore was queued.";
+            }
 
-        // A pending restore that the agent should pick up must still have
-        // a live artifact / backup job / policy. If the operator deleted
-        // them out from under it (e.g. selective agent purge), skip it
-        // rather than crash the agent's poll.
-        var artifact = job.Artifact;
-        var policy = artifact?.Job?.Policy;
-        if (artifact is null || policy is null) return null;
+            job.Status = RestoreJobStatus.Failed;
+            job.CompletedAt = DateTime.UtcNow;
+            job.ErrorMessage = reason;
+            await _restoreJobRepository.SaveChangesAsync();
+            _eventBroadcaster.Publish(AdminEventTopic.Restores);
+        }
 
-        return new PendingRestoreResponse(
-            job.Id,
-            artifact.ObjectKey,
-            artifact.FileName,
-            MapPolicyType(policy.Type),
-            policy.SourcePath,
-            MapDatabaseSettings(policy.DatabaseSettings),
-            artifact.Checksum);
+        return null;
     }
 
     public async Task<string> GetDownloadTicketAsync(

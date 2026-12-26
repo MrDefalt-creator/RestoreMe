@@ -16,13 +16,13 @@ public class BackupApiClient : IBackupApiClient
         _logger = logger;
     }
 
-    public async Task<Guid> StartBackupJobAsync(Guid agentId, Guid policyId, CancellationToken cancellationToken)
+    public async Task<Guid> StartBackupJobAsync(Guid agentId, Guid policyId, CancellationToken cancellationToken, BackupSource? source = null)
     {
         _logger.LogInformation("Starting backup job");
 
         var response = await _httpClient.PostAsJsonAsync(
             "/api/BackupJobs/start",
-            new StartBackupJobRequest(agentId, policyId),
+            new StartBackupJobRequest(agentId, policyId, source),
             cancellationToken
         );
         
@@ -71,13 +71,13 @@ public class BackupApiClient : IBackupApiClient
     }
 
     public async Task AddArtifactAsync(Guid jobId, string fileName, string objectKey, long size, string checksum,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, string? payloadKind = null)
     {
         _logger.LogInformation("Adding artifact");
 
         var response = await _httpClient.PostAsJsonAsync(
             $"api/BackupJobs/add_artifact/",
-            new AddArtifactBackupJobRequest(jobId, fileName, objectKey, size, checksum),
+            new AddArtifactBackupJobRequest(jobId, fileName, objectKey, size, checksum, payloadKind),
             cancellationToken
         );
         

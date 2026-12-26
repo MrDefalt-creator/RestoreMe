@@ -30,7 +30,9 @@ public sealed class ArtifactChecksumVerificationTests
 
         await service.AddArtifact(JobId, "backup.zip", FullKey(), 100, "ABC123");
 
-        Assert.Single(artifacts.Added);
+        var saved = Assert.Single(artifacts.Added);
+        Assert.Equal(ArtifactIntegrityStatus.Verified, saved.IntegrityStatus);
+        Assert.NotNull(saved.LastVerifiedAt);
     }
 
     [Fact]

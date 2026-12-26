@@ -1,4 +1,5 @@
 using Backup.Agent.Worker.Interfaces;
+using Backup.Shared.Contracts.DTOs.Restore;
 
 namespace Backup.Agent.Worker.Services;
 
@@ -29,7 +30,7 @@ public class RestoreExecuter : IRestoreExecutor
         var pending = await _restoreApiClient.GetPendingRestoreAsync(agentId, cancellationToken);
         if (pending is null) return;
 
-        var tempFilePath = Path.Combine(Path.GetTempPath(), $"restore_{Guid.NewGuid():N}_{pending.FileName}");
+        var tempFilePath = Path.Combine(Path.GetTempPath(), $"restore_{Guid.NewGuid():N}_{Path.GetFileName(pending.FileName)}");
 
         try
         {
@@ -49,10 +50,12 @@ public class RestoreExecuter : IRestoreExecutor
             }
             if (string.IsNullOrWhiteSpace(pending.Checksum))
             {
+                if (pending.DryRun) throw new InvalidOperationException("No stored checksum to verify.");
                 _logger.LogWarning("Restore job {JobId}: artifact has no recorded checksum; skipping integrity check", pending.JobId);
             }
 
-            await ApplyRestoreAsync(pending.PolicyType, pending.SourcePath, pending.DatabaseSettings, tempFilePath, cancellationToken);
+            if (!pending.DryRun)
+                await ApplyRestoreAsync(pending, tempFilePath, cancellationToken);
 
             await _restoreApiClient.CompleteRestoreJobAsync(pending.JobId, cancellationToken);
             _logger.LogInformation("Restore job {JobId} completed successfully", pending.JobId);
@@ -74,90 +77,25 @@ public class RestoreExecuter : IRestoreExecutor
         }
     }
 
-    private async Task ApplyRestoreAsync(
-        string policyType,
-        string sourcePath,
-        Backup.Shared.Contracts.DTOs.Policies.BackupPolicyDatabaseSettingsDto? dbSettings,
-        string tempFilePath,
-        CancellationToken cancellationToken)
+    private async Task ApplyRestoreAsync(PendingRestoreResponse job, string payload, CancellationToken token)
     {
-        if (string.Equals(policyType, "postgres", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(policyType, "mysql", StringComparison.OrdinalIgnoreCase))
+        token.ThrowIfCancellationRequested();
+        var name = RestoreTarget.Normalize(job.TargetName);
+        if (job.PolicyType is "postgres" or "mysql")
         {
-            if (dbSettings is null)
-                throw new InvalidOperationException("Database settings are required for logical restore.");
-            await _logicalRestoreService.RestoreAsync(policyType, dbSettings, tempFilePath, cancellationToken);
+            if (job.DatabaseSettings is not { } settings || job.PayloadKind is not (null or "database"))
+                throw new InvalidOperationException("Missing or incompatible database settings.");
+            await _logicalRestoreService.RestoreAsync(job.PolicyType,
+                name is null ? settings : settings with { DatabaseName = name }, payload, token);
             return;
         }
 
-        // filesystem restore
-        var isZip = tempFilePath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
-        if (isZip)
-        {
-            var parentDir = Path.GetDirectoryName(sourcePath);
-            if (string.IsNullOrEmpty(parentDir)) parentDir = ".";
-            SnapshotBeforeRestore(parentDir, isDirectory: true);
-            Directory.CreateDirectory(parentDir);
-            SafeZipExtractor.Extract(tempFilePath, parentDir);
-        }
-        else
-        {
-            var dir = Path.GetDirectoryName(sourcePath);
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            SnapshotBeforeRestore(sourcePath, isDirectory: false);
-            File.Copy(tempFilePath, sourcePath, overwrite: true);
-        }
-    }
+        if (job.PolicyType != "filesystem" || job.PayloadKind is not (null or "directory" or "file"))
+            throw new InvalidOperationException("Unsupported restore payload.");
 
-    private void SnapshotBeforeRestore(string targetPath, bool isDirectory)
-    {
-        // Rename the existing target out of the way before overwriting so a
-        // bad/corrupted restore can be rolled back manually. Snapshot suffix
-        // includes a UTC timestamp; collisions across same-second restarts
-        // get an extra Guid fragment.
-        try
-        {
-            if (isDirectory)
-            {
-                if (!Directory.Exists(targetPath)) return;
-                if (!Directory.EnumerateFileSystemEntries(targetPath).Any()) return;
-
-                var snapshotPath = BuildSnapshotPath(targetPath);
-                Directory.Move(targetPath, snapshotPath);
-                _logger.LogInformation(
-                    "Pre-restore snapshot of directory {Target} created at {Snapshot}",
-                    targetPath, snapshotPath);
-                return;
-            }
-
-            if (!File.Exists(targetPath)) return;
-
-            var fileSnapshotPath = BuildSnapshotPath(targetPath);
-            File.Move(targetPath, fileSnapshotPath);
-            _logger.LogInformation(
-                "Pre-restore snapshot of file {Target} created at {Snapshot}",
-                targetPath, fileSnapshotPath);
-        }
-        catch (Exception ex)
-        {
-            // Snapshot is best-effort; don't fail the whole restore if the
-            // process can't move the file (locked, permissions, cross-volume).
-            // Operators still get the restore — they just lose the rollback path.
-            _logger.LogWarning(ex,
-                "Pre-restore snapshot of {Target} failed; proceeding with overwrite",
-                targetPath);
-        }
-    }
-
-    private static string BuildSnapshotPath(string targetPath)
-    {
-        var timestamp = DateTime.UtcNow.ToString("yyyyMMddHHmmss");
-        var candidate = $"{targetPath}.pre-restore-{timestamp}";
-        if (!File.Exists(candidate) && !Directory.Exists(candidate))
-        {
-            return candidate;
-        }
-
-        return $"{targetPath}.pre-restore-{timestamp}-{Guid.NewGuid():N}";
+        var directory = job.PayloadKind == "directory" ||
+            (job.PayloadKind is null && job.FileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) &&
+             !string.Equals(Path.GetFileName(job.SourcePath), job.FileName, StringComparison.OrdinalIgnoreCase));
+        await FileSystemRestore.ApplyAsync(payload, job.SourcePath, name, directory, _logger, token);
     }
 }

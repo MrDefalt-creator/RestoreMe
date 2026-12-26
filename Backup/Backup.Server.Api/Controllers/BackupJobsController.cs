@@ -97,7 +97,7 @@ public class BackupJobsController : ControllerBase
             return Forbid();
         }
 
-        var jobId = await _service.Start(request.AgentId, request.PolicyId);
+        var jobId = await _service.Start(request.AgentId, request.PolicyId, request.Source);
         return Ok(new StartBackupJobResponse(jobId));
     }
 
@@ -155,7 +155,8 @@ public class BackupJobsController : ControllerBase
                 request.ObjectKey,
                 request.Size,
                 request.Checksum,
-                HttpContext.RequestAborted);
+                HttpContext.RequestAborted,
+                request.PayloadKind);
         }
         catch (InvalidOperationException ex)
         {

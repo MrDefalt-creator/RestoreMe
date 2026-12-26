@@ -5,4 +5,5 @@ public record CreateRestoreRequest(
     Guid? TargetAgentId,
     string? TargetName,
     bool DryRun,
-    bool Force);
+    bool Force,
+    string? ExpectedSource = null);
