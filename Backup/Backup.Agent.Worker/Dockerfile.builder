@@ -7,7 +7,7 @@
 #   docker compose --profile build-agents up agent-builder
 #
 # Re-run whenever Backup.Agent.Worker code changes.
-FROM mcr.microsoft.com/dotnet/sdk:10.0
+FROM mcr.microsoft.com/dotnet/sdk:11.0
 
 WORKDIR /src
 
