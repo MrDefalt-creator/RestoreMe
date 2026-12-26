@@ -40,11 +40,23 @@ jobs:
           echo "::add-mask::$MYSQL_ROOT_PASSWORD"
           echo "MYSQL_ROOT_PASSWORD=$MYSQL_ROOT_PASSWORD" >> "$GITHUB_ENV"
           docker run -d --name drill-mysql -e MYSQL_ROOT_PASSWORD mysql:8.4
-      - name: Publish Linux agent
+      - name: Build the three downloadable agents and use the served Linux binary
+        working-directory: docker-compose
         run: |
-          dotnet publish Backup/Backup.Agent.Worker -c Release -r linux-x64 --self-contained -o "$RUNNER_TEMP/agent"
+          docker compose --profile build-agents run --build --rm agent-builder
+          base=http://localhost:8080/installers
+          curl -fsS "$base/install-agent.sh" | bash -n
+          curl -fsS "$base/install-agent.ps1" >/dev/null
+          curl -fsSI "$base/binaries/restoreme-agent-win-x64.exe" >/dev/null
+          curl -fsSI "$base/binaries/restoreme-agent-linux-arm64" >/dev/null
+          mkdir -p "$RUNNER_TEMP/agent"
+          curl -fsS "$base/binaries/restoreme-agent-linux-x64" -o "$RUNNER_TEMP/agent/Backup.Agent.Worker"
+          chmod +x "$RUNNER_TEMP/agent/Backup.Agent.Worker"
       - name: Exercise files, ZIP, PostgreSQL, MySQL and MinIO through the API
         run: python3 -u .github/scripts/recovery.py
+      - name: Check the production overlay on an empty database
+        working-directory: docker-compose
+        run: python3 ../.github/scripts/production_smoke.py
       - name: Container state
         if: failure()
         working-directory: docker-compose

@@ -215,10 +215,10 @@ networks:
 
 secrets:
   postgres-password:
-    file: ./secrets/postgres-password.txt
+    file: ${RESTOREME_SECRETS_DIR:-./secrets}/postgres-password.txt
   postgres-connection:
-    file: ./secrets/postgres-connection.txt
+    file: ${RESTOREME_SECRETS_DIR:-./secrets}/postgres-connection.txt
   minio-access-key:
-    file: ./secrets/minio-access-key.txt
+    file: ${RESTOREME_SECRETS_DIR:-./secrets}/minio-access-key.txt
   minio-secret-key:
-    file: ./secrets/minio-secret-key.txt
+    file: ${RESTOREME_SECRETS_DIR:-./secrets}/minio-secret-key.txt

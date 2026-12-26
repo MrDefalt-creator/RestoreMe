@@ -34,6 +34,8 @@ project.fragment.lock.json
 .idea
 .vs
 *.suo
+*.user
+Backup/.dotnet/
 
 # ASP.NET Scaffolding
 ScaffoldingReadMe.txt
@@ -53,6 +55,8 @@ Backup/tmp-*/
 Backup/manual-20260503-final-clean/
 
 # Local Docker overrides
+docker-compose/.env.prod
+docker-compose/secrets/production/
 docker-compose/.env.local
 docker-compose/.env.*.local
 docker-compose/secrets/*.local
