@@ -206,6 +206,8 @@ public sealed class PolicyAutoDisableTests
         public Task<PagedResult<BackupArtifact>> QueryArtifactsAsync(PagedQuery query, CancellationToken cancellationToken) => throw new NotImplementedException();
         public Task<List<BackupArtifact>> GetArtifactsByJobIdAsync(Guid jobId) => throw new NotImplementedException();
         public Task<BackupArtifact?> GetArtifactByIdAsync(Guid artifactId) => throw new NotImplementedException();
+        public Task MarkCheckAttemptAsync(Guid id, CancellationToken ct) => throw new NotImplementedException();
+        public Task<bool> TryPruneAsync(BackupArtifact artifact, IStorageAccessService storage, CancellationToken ct) => throw new NotImplementedException();
         public Task AddArtifact(BackupArtifact artifact) => throw new NotImplementedException();
         public Task<List<BackupArtifact>> GetArtifactsForRetentionAsync(CancellationToken cancellationToken) => throw new NotImplementedException();
         public Task<List<BackupArtifact>> GetArtifactsForScrubAsync(int batchSize, CancellationToken cancellationToken) => throw new NotImplementedException();

@@ -1,5 +1,6 @@
 using Backup.Server.Application.Services;
 using Backup.Server.Domain.Entities;
+using Backup.Server.Domain.Enums;
 
 namespace Backup.Server.Tests.Retention;
 
@@ -105,6 +106,22 @@ public sealed class RetentionEvaluatorTests
         var result = RetentionEvaluator.SelectForDeletion(artifacts, Now);
 
         Assert.Empty(result);
+    }
+
+    [Theory]
+    [InlineData(ArtifactIntegrityStatus.Failed)]
+    [InlineData(ArtifactIntegrityStatus.Unverified)]
+    public void CountAgeAndSizeCannotEvictLastVerifiedCopy(ArtifactIntegrityStatus newest)
+    {
+        var policy = NewPolicy();
+        policy.RetentionDays = 1;
+        policy.RetentionMaxCount = 1;
+        policy.RetentionMaxTotalBytes = 5;
+        var copies = Build(policy, (0, 10), (2, 10), (3, 10));
+        copies[0].IntegrityStatus = newest;
+        copies[1].IntegrityStatus = ArtifactIntegrityStatus.Verified;
+        copies[2].IntegrityStatus = ArtifactIntegrityStatus.Verified;
+        Assert.Equal(copies[2], Assert.Single(RetentionEvaluator.SelectForDeletion(copies, Now)).Artifact);
     }
 
     private static BackupPolicy NewPolicy() => new()

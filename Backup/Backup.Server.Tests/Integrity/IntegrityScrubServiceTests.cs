@@ -41,7 +41,7 @@ public sealed class IntegrityScrubServiceTests : IAsyncLifetime
     private Guid SeedArtifact(string objectKey, string checksum, long size = 10)
     {
         using var ctx = NewContext();
-        var agent = new Agent { Id = Guid.NewGuid(), Name = "a", MachineName = "m", OsType = "linux", Version = "1", Status = AgentStatus.Online };
+        var agent = new Agent { Id = Guid.NewGuid(), Name = "a", MachineName = "m-" + objectKey, OsType = "linux", Version = "1", Status = AgentStatus.Online };
         var policy = new BackupPolicy { Id = Guid.NewGuid(), AgentId = agent.Id, Name = "p", Type = BackupPolicyType.FileSystem, SourcePath = "/x", IntervalSeconds = 3600 };
         var job = new BackupJob { Id = Guid.NewGuid(), AgentId = agent.Id, PolicyId = policy.Id, Status = BackupJobStatus.Completed };
         var artifact = new BackupArtifact { Id = Guid.NewGuid(), JobId = job.Id, ObjectKey = objectKey, FileName = "f.zip", SizeBytes = size, Checksum = checksum };
@@ -165,6 +165,64 @@ public sealed class IntegrityScrubServiceTests : IAsyncLifetime
         Assert.NotNull(after.LastRunAt);
     }
 
+    [Fact]
+    public async Task FailedAndSkippedAttemptsDoNotStarveOtherArtifacts()
+    {
+        SeedArtifact("too-large", "abc", 100);
+        SeedArtifact("bad", "abc");
+        var good = SeedArtifact("good", "abc");
+        using var ctx = NewContext();
+        var repo = new BackupArtifactRepository(ctx);
+        var storage = new StubStorage(new() { ["good"] = "abc" });
+        var scrub = new IntegrityScrubService(
+            new SingleScopeFactory(repo, storage, new StubAudit(), new RecordingNotifier()),
+            NullLogger<IntegrityScrubService>.Instance, Options.Create(new IntegrityOptions()),
+            Options.Create(new StorageOptions { ChecksumVerifyMaxBytes = 50 }));
+        for (var i = 0; i < 3; i++) await scrub.RunScrubAsync(1, default);
+        Assert.Equal(3, ctx.BackupArtifacts.Count(a => a.LastCheckAttemptAt != null));
+        Assert.Equal(ArtifactIntegrityStatus.Verified, ctx.BackupArtifacts.Single(a => a.Id == good).IntegrityStatus);
+        Assert.Equal(ArtifactIntegrityStatus.Unverified,
+            ctx.BackupArtifacts.Single(a => a.ObjectKey == "too-large").IntegrityStatus);
+    }
+
+    [Theory]
+    [InlineData(RestoreJobStatus.Pending)]
+    [InlineData(RestoreJobStatus.Running)]
+    public async Task CleanupProtectsActiveRestoresAndRetriesStorageFailures(RestoreJobStatus status)
+    {
+        var old = SeedArtifact("older", "abc");
+        using var ctx = NewContext();
+        var job = ctx.BackupJobs.Single();
+        ctx.BackupPolicies.Single().RetentionMaxCount = 1;
+        ctx.Add(new BackupArtifact { Id = Guid.NewGuid(), ObjectKey = "newer", JobId = job.Id,
+            FileName = "new.zip", SizeBytes = 10, Checksum = "def", CreatedAt = DateTime.UtcNow.AddMinutes(1) });
+        ctx.Add(new RestoreJob { Id = Guid.NewGuid(), AgentId = job.AgentId, ArtifactId = old, Status = status });
+        await ctx.SaveChangesAsync();
+        ctx.ChangeTracker.Clear();
+        var storage = new StubStorage(new());
+        var notifier = new RecordingNotifier();
+        var audit = new StubAudit();
+        var cleanup = new RetentionCleanupService(
+            new SingleScopeFactory(new BackupArtifactRepository(ctx), storage, audit, notifier),
+            NullLogger<RetentionCleanupService>.Instance, Options.Create(new RetentionOptions()));
+        await cleanup.RunCleanupAsync(default);
+        Assert.Equal(0, storage.DeleteAttempts);
+        ctx.RestoreJobs.Single().Status = RestoreJobStatus.Completed;
+        await ctx.SaveChangesAsync();
+        storage.ThrowOnDelete = true;
+        await cleanup.RunCleanupAsync(default);
+        Assert.Equal(1, storage.DeleteAttempts);
+        Assert.True(ctx.BackupArtifacts.Any(a => a.Id == old));
+        Assert.Empty(audit.Events);
+        Assert.Equal(0, notifier.Pruned);
+        storage.ThrowOnDelete = false;
+        await cleanup.RunCleanupAsync(default);
+        Assert.Equal(2, storage.DeleteAttempts);
+        Assert.False(ctx.BackupArtifacts.Any(a => a.Id == old));
+        Assert.Equal("retention.deleted", Assert.Single(audit.Events).Action);
+        Assert.Equal(1, notifier.Pruned);
+    }
+
     // --- stubs ---
 
     private sealed class StubStorage : IStorageAccessService
@@ -178,12 +236,20 @@ public sealed class IntegrityScrubServiceTests : IAsyncLifetime
         public Task<UploadTicketResponse> CreateUploadTicketAsync(Guid backupJobId, Guid policyId, Guid agentId, string fileName, string contentType, long sizeBytes, string? publicServerBaseUrl, CancellationToken ct) => throw new NotImplementedException();
         public Task WriteObjectToAsync(string objectKey, Stream destination, CancellationToken ct) => throw new NotImplementedException();
         public Task<string> CreateDownloadTicketAsync(string objectKey, long sizeBytes, string? publicServerBaseUrl, CancellationToken ct) => throw new NotImplementedException();
-        public Task DeleteObjectAsync(string objectKey, CancellationToken ct) => throw new NotImplementedException();
+        public int DeleteAttempts { get; private set; }
+        public bool ThrowOnDelete { get; set; }
+        public Task DeleteObjectAsync(string objectKey, CancellationToken ct)
+        {
+            DeleteAttempts++;
+            if (ThrowOnDelete) throw new IOException("storage offline");
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class StubAudit : IAuditLogRepository
     {
-        public Task AddAsync(AuditLog log) => Task.CompletedTask;
+        public List<AuditLog> Events { get; } = [];
+        public Task AddAsync(AuditLog log) { Events.Add(log); return Task.CompletedTask; }
         public Task SaveChangesAsync() => Task.CompletedTask;
         public Task<AuditLogQueryResult> QueryAsync(AuditLogQuery query, CancellationToken ct) => throw new NotImplementedException();
     }
@@ -198,7 +264,12 @@ public sealed class IntegrityScrubServiceTests : IAsyncLifetime
         public Task NotifyAgentOfflineAsync(Guid agentId, string agentName, DateTime? lastSeenAt, CancellationToken ct = default) => Task.CompletedTask;
         public Task NotifyAgentBackOnlineAsync(Guid agentId, string agentName, CancellationToken ct = default) => Task.CompletedTask;
         public Task NotifyPolicyAutoDisabledAsync(Guid policyId, Guid agentId, string policyName, int failures, string? lastReason, CancellationToken ct = default) => Task.CompletedTask;
-        public Task NotifyRetentionCleanedAsync(int deletedCount, long bytesFreed, CancellationToken ct = default) => Task.CompletedTask;
+        public int Pruned { get; private set; }
+        public Task NotifyRetentionCleanedAsync(int deletedCount, long bytesFreed, CancellationToken ct = default)
+        {
+            Pruned += deletedCount;
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class SingleScopeFactory : IServiceScopeFactory, IServiceScope, IServiceProvider

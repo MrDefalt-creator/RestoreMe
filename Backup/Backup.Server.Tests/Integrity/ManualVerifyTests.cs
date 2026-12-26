@@ -64,6 +64,8 @@ public sealed class ManualVerifyTests
         public Task<PagedResult<BackupArtifact>> QueryArtifactsAsync(PagedQuery query, CancellationToken ct) => throw new NotImplementedException();
         public Task<List<BackupArtifact>> GetArtifactsByJobIdAsync(Guid jobId) => throw new NotImplementedException();
         public Task<int> CountByJobIdAsync(Guid jobId) => throw new NotImplementedException();
+        public Task MarkCheckAttemptAsync(Guid id, CancellationToken ct) => throw new NotImplementedException();
+        public Task<bool> TryPruneAsync(BackupArtifact artifact, IStorageAccessService storage, CancellationToken ct) => throw new NotImplementedException();
         public Task AddArtifact(BackupArtifact artifact) => throw new NotImplementedException();
         public Task<List<BackupArtifact>> GetArtifactsForRetentionAsync(CancellationToken ct) => throw new NotImplementedException();
         public Task<List<BackupArtifact>> GetArtifactsForScrubAsync(int batchSize, CancellationToken ct) => throw new NotImplementedException();

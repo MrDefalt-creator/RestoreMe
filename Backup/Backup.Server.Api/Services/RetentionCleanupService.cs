@@ -32,7 +32,7 @@ public class RetentionCleanupService : BackgroundService
         }
     }
 
-    private async Task RunCleanupAsync(CancellationToken cancellationToken)
+    internal async Task RunCleanupAsync(CancellationToken cancellationToken)
     {
         try
         {
@@ -59,14 +59,15 @@ public class RetentionCleanupService : BackgroundService
                 var artifact = deletion.Artifact;
                 try
                 {
-                    await storage.DeleteObjectAsync(artifact.ObjectKey, cancellationToken);
+                    if (!await artifactRepo.TryPruneAsync(artifact, storage, cancellationToken))
+                        continue;
                 }
+                catch (OperationCanceledException) { throw; }
                 catch (Exception ex)
                 {
-                    _logger.LogWarning(ex, "Failed to delete object {ObjectKey} from storage", artifact.ObjectKey);
+                    _logger.LogWarning(ex, "Could not prune {ObjectKey}. Will retry on the next sweep.", artifact.ObjectKey);
+                    continue;
                 }
-
-                await artifactRepo.DeleteArtifactAsync(artifact.Id, cancellationToken);
 
                 await auditRepo.AddAsync(new AuditLog
                 {
@@ -85,6 +86,7 @@ public class RetentionCleanupService : BackgroundService
                     artifact.Id, deletion.Reason, artifact.SizeBytes);
             }
 
+            if (deletedCount == 0) return;
             await auditRepo.SaveChangesAsync();
 
             await notifications.NotifyRetentionCleanedAsync(deletedCount, bytesFreed, cancellationToken);

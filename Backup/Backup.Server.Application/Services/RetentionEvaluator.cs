@@ -1,4 +1,5 @@
 using Backup.Server.Domain.Entities;
+using Backup.Server.Domain.Enums;
 
 namespace Backup.Server.Application.Services;
 
@@ -51,7 +52,11 @@ public static class RetentionEvaluator
             }
 
             // Newest first; index 0 is the protected floor.
-            var ordered = group.OrderByDescending(a => a.CreatedAt).ToList();
+            var ordered = group.OrderByDescending(a => a.CreatedAt).ThenBy(a => a.Id).ToList();
+            // A newer failed or unchecked copy cannot replace the last verified one.
+            // Before the first successful check, preserve the latest non-failed copy.
+            var recoveryPoint = ordered.FirstOrDefault(a => a.IntegrityStatus == ArtifactIntegrityStatus.Verified)
+                ?? ordered.FirstOrDefault(a => a.IntegrityStatus != ArtifactIntegrityStatus.Failed);
             var deletedIds = new HashSet<Guid>();
 
             var hasKeepRule = policy.RetentionDays is not null || policy.RetentionMaxCount is not null;
@@ -59,7 +64,7 @@ public static class RetentionEvaluator
             {
                 for (var rank = 0; rank < ordered.Count; rank++)
                 {
-                    if (rank == 0)
+                    if (rank == 0 || ordered[rank] == recoveryPoint)
                     {
                         continue; // floor: always keep newest
                     }
@@ -96,7 +101,7 @@ public static class RetentionEvaluator
                     }
 
                     cumulative += artifact.SizeBytes;
-                    if (rank == 0)
+                    if (rank == 0 || ordered[rank] == recoveryPoint)
                     {
                         continue; // floor: never prune newest for size
                     }

@@ -23,8 +23,12 @@ public interface IBackupArtifactRepository
     // decides which of these to prune. Includes Job + Policy for evaluation.
     public Task<List<BackupArtifact>> GetArtifactsForRetentionAsync(CancellationToken cancellationToken);
 
-    // The next batch of artifacts to scrub, least-recently-verified first
-    // (NULL LastVerifiedAt before any timestamp). Capped at batchSize.
+    // A skip counts as an attempt without changing the verification outcome.
+    Task MarkCheckAttemptAsync(Guid id, CancellationToken cancellationToken);
+
+    // Recheck active restores while holding the artifact lock. Delete the row only
+    // after the object store confirms removal.
+    Task<bool> TryPruneAsync(BackupArtifact artifact, IStorageAccessService storage, CancellationToken token);
     public Task<List<BackupArtifact>> GetArtifactsForScrubAsync(int batchSize, CancellationToken cancellationToken);
 
     // Persists the integrity outcome for a single artifact without loading it.

@@ -118,6 +118,7 @@ public class IntegrityScrubService : BackgroundService
             switch (outcome)
             {
                 case ScrubOutcome.Skipped:
+                    await artifactRepo.MarkCheckAttemptAsync(artifact.Id, cancellationToken);
                     await auditRepo.AddAsync(SystemAudit("artifact.scrub_skipped", artifact.Id,
                         $"objectKey={artifact.ObjectKey} size={artifact.SizeBytes} limit={_storageOptions.ChecksumVerifyMaxBytes}"));
                     break;

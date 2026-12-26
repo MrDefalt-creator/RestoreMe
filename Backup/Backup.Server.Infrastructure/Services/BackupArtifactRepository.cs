@@ -78,7 +78,9 @@ public class BackupArtifactRepository : IBackupArtifactRepository
     public async Task<List<BackupArtifact>> GetArtifactsForRetentionAsync(CancellationToken cancellationToken)
     {
         return await _dbContext.BackupArtifacts
+            .AsNoTracking()
             .Include(a => a.Job).ThenInclude(j => j.Policy)
+            .Where(a => a.Job.Status == BackupJobStatus.Completed)
             .Where(a => a.Job.Policy != null && (a.Job.Policy.RetentionDays != null
                 || a.Job.Policy.RetentionMaxCount != null
                 || a.Job.Policy.RetentionMaxTotalBytes != null))
@@ -89,8 +91,10 @@ public class BackupArtifactRepository : IBackupArtifactRepository
     {
         return await _dbContext.BackupArtifacts
             .AsNoTracking()
-            .OrderBy(a => a.LastVerifiedAt == null ? 0 : 1)
-            .ThenBy(a => a.LastVerifiedAt)
+            .OrderBy(a => (a.LastCheckAttemptAt ?? a.LastVerifiedAt) == null ? 0 : 1)
+            .ThenBy(a => a.LastCheckAttemptAt ?? a.LastVerifiedAt)
+            .ThenBy(a => a.CreatedAt)
+            .ThenBy(a => a.Id)
             .Take(batchSize)
             .ToListAsync(cancellationToken);
     }
@@ -100,9 +104,46 @@ public class BackupArtifactRepository : IBackupArtifactRepository
         await _dbContext.BackupArtifacts
             .Where(a => a.Id == id)
             .ExecuteUpdateAsync(s => s
+                .SetProperty(a => a.LastCheckAttemptAt, DateTime.UtcNow)
                 .SetProperty(a => a.IntegrityStatus, status)
                 .SetProperty(a => a.LastVerifiedAt, lastVerifiedAt),
                 cancellationToken);
+    }
+
+    public Task MarkCheckAttemptAsync(Guid id, CancellationToken cancellationToken) =>
+        _dbContext.BackupArtifacts.Where(a => a.Id == id)
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.LastCheckAttemptAt, DateTime.UtcNow), cancellationToken);
+
+    public async Task<bool> TryPruneAsync(BackupArtifact artifact, IStorageAccessService storage, CancellationToken token)
+    {
+        await using var tx = await _dbContext.Database.BeginTransactionAsync(token);
+        // A concurrent RestoreJobs FK insert needs a key-share lock in PostgreSQL.
+        // Lock first, then check in a fresh statement so a just-committed job is visible.
+        var query = _dbContext.Database.IsNpgsql()
+            ? _dbContext.BackupArtifacts.FromSqlInterpolated(
+                $"SELECT * FROM \"BackupArtifacts\" WHERE \"Id\" = {artifact.Id} FOR UPDATE")
+            : _dbContext.BackupArtifacts.Where(a => a.Id == artifact.Id);
+        var current = await query.AsNoTracking().SingleOrDefaultAsync(token);
+        if (current is null || current.IntegrityStatus != artifact.IntegrityStatus ||
+            await _dbContext.RestoreJobs.AnyAsync(r => r.ArtifactId == artifact.Id &&
+                (r.Status == RestoreJobStatus.Pending || r.Status == RestoreJobStatus.Running), token))
+            return false;
+
+        var policyId = artifact.Job.PolicyId;
+        if (!policyId.HasValue) return false;
+        var peers = _dbContext.BackupArtifacts.Where(a => a.Id != artifact.Id &&
+            a.Job.PolicyId == policyId && a.Job.Status == BackupJobStatus.Completed);
+        if (!await peers.AnyAsync(a => a.CreatedAt >= current.CreatedAt, token))
+            return false;
+        if (current.IntegrityStatus == ArtifactIntegrityStatus.Verified &&
+            !await peers.AnyAsync(a => a.CreatedAt >= current.CreatedAt &&
+                a.IntegrityStatus == ArtifactIntegrityStatus.Verified, token))
+            return false;
+
+        await storage.DeleteObjectAsync(current.ObjectKey, token);
+        await DeleteArtifactAsync(current.Id, token);
+        await tx.CommitAsync(token);
+        return true;
     }
 
     public async Task DeleteArtifactAsync(Guid id, CancellationToken cancellationToken)

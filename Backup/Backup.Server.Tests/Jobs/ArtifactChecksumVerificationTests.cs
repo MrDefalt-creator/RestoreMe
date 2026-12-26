@@ -121,6 +121,8 @@ public sealed class ArtifactChecksumVerificationTests
     private sealed class RecordingArtifactRepo : IBackupArtifactRepository
     {
         public List<BackupArtifact> Added { get; } = [];
+        public Task MarkCheckAttemptAsync(Guid id, CancellationToken ct) => throw new NotImplementedException();
+        public Task<bool> TryPruneAsync(BackupArtifact artifact, IStorageAccessService storage, CancellationToken ct) => throw new NotImplementedException();
         public Task AddArtifact(BackupArtifact artifact) { Added.Add(artifact); return Task.CompletedTask; }
         public Task SaveChanges() => Task.CompletedTask;
 
