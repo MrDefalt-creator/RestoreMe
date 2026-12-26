@@ -167,7 +167,9 @@ WantedBy=multi-user.target
 EOF
 
 systemctl daemon-reload
-systemctl enable --now "$SERVICE_NAME"
+systemctl enable "$SERVICE_NAME"
+# Restart also loads the new executable and environment on an existing install.
+systemctl restart "$SERVICE_NAME"
 
 echo
 echo "==> Status"

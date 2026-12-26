@@ -49,3 +49,28 @@ jobs:
         if: failure()
         working-directory: docker-compose
         run: docker compose ps -a
+
+  service:
+    name: Service lifecycle on ${{ matrix.rid }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            rid: win-x64
+          - runner: ubuntu-latest
+            rid: linux-x64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Publish a single-file agent
+        shell: bash
+        run: |
+          dotnet publish Backup/Backup.Agent.Worker -c Release -r ${{ matrix.rid }} --self-contained \
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o "$RUNNER_TEMP/service"
+      - name: Install, upgrade and reinstall with a loopback enrollment fixture
+        run: python .github/scripts/service_drill.py

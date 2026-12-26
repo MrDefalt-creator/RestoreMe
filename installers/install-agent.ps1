@@ -72,15 +72,20 @@ Assert-Admin
 if ($Uninstall) {
     if (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) {
         Write-Host "==> Stopping $ServiceName"
-        try { Stop-Service -Name $ServiceName -Force -ErrorAction Stop } catch {}
+        Stop-Service -Name $ServiceName -Force -ErrorAction Stop
         & sc.exe delete $ServiceName | Out-Null
     }
 
-    if (Test-Path $InstallDir) { Remove-Item -Recurse -Force $InstallDir }
-    if (Test-Path $ConfigDir)  { Remove-Item -Recurse -Force $ConfigDir }
+    # The default state (including the key ring) lives under ConfigDir.
+    # The service registry key holds the configuration. Leave other files alone.
+    if (Test-Path -LiteralPath $BinaryPath) { Remove-Item -LiteralPath $BinaryPath -Force }
 
-    if ($Purge -and (Test-Path $StateDir)) {
-        Remove-Item -Recurse -Force $StateDir
+    if ($Purge -and (Test-Path -LiteralPath $StateDir)) {
+        $resolvedState = (Resolve-Path -LiteralPath $StateDir).ProviderPath
+        if ($resolvedState -ne (Join-Path $ConfigDir 'state')) {
+            throw 'Only the default state directory can be purged automatically.'
+        }
+        Remove-Item -LiteralPath $resolvedState -Recurse -Force
         Write-Host "==> Purged state at $StateDir"
     } else {
         Write-Host "==> State preserved at $StateDir. Re-run with -Purge to delete it."
@@ -108,16 +113,18 @@ if (-not $BinaryUrl) {
 Write-Host "==> Downloading: $BinaryUrl"
 New-Item -ItemType Directory -Force -Path $InstallDir, $ConfigDir, $StateDir | Out-Null
 
-# Stop existing service before overwriting the binary (re-install path)
-if (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) {
-    try { Stop-Service -Name $ServiceName -Force -ErrorAction Stop } catch {}
-}
-
+# Stage the replacement before interrupting an existing service.
+$download = Join-Path $InstallDir ([System.IO.Path]::GetRandomFileName())
 # UseBasicParsing avoids the IE engine dependency on minimal Server Core images.
 # A 404 here almost always means the operator hasn't run the agent-builder
 # compose service yet — surface that hint explicitly.
 try {
-    Invoke-WebRequest -Uri $BinaryUrl -OutFile $BinaryPath -UseBasicParsing
+    $ProgressPreference = 'SilentlyContinue'
+    Invoke-WebRequest -Uri $BinaryUrl -OutFile $download -UseBasicParsing
+    if ((Get-Item -LiteralPath $download).Length -eq 0) { throw 'Empty agent binary.' }
+    $existing = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+    if ($existing) { Stop-Service -Name $ServiceName -Force -ErrorAction Stop }
+    Move-Item -LiteralPath $download -Destination $BinaryPath -Force
 } catch [System.Net.WebException] {
     $status = $null
     if ($_.Exception.Response) { $status = [int]$_.Exception.Response.StatusCode }
@@ -131,12 +138,14 @@ try {
         Write-Host ''
     }
     throw
+} finally {
+    if (Test-Path -LiteralPath $download) { Remove-Item -LiteralPath $download -Force }
 }
 
 # Register service if missing
 if (-not (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue)) {
     Write-Host "==> Registering Windows Service '$ServiceDisplay'"
-    & sc.exe create $ServiceName binPath= "`"$BinaryPath`"" DisplayName= "$ServiceDisplay" start= auto | Out-Null
+    New-Service -Name $ServiceName -BinaryPathName ('"{0}"' -f $BinaryPath) -DisplayName $ServiceDisplay -StartupType Automatic | Out-Null
     & sc.exe description $ServiceName 'RestoreMe backup agent.' | Out-Null
     & sc.exe failure $ServiceName reset= 86400 actions= restart/10000/restart/10000/restart/10000 | Out-Null
 }
